@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Mèo Hiệp Sĩ - RPG 2D (v5)</title>
-  <meta name="claude:search" content="Mèo Hiệp Sĩ is a 2D top-down action RPG game played in the browser. Explore a large world, fight monsters and bosses, use skills, craft gear, and travel through portals to dungeons and a demon-occupied dead land ruled by the boss Satan. Pixel-style fantasy look, similar to classic Zelda-like adventures.">
+  <meta name="claude:search" content="Mèo Hiệp Sĩ is a 2D top-down action RPG game played in the browser. Explore a large world, fight monsters and bosses, use skills, craft gear, and travel through portals to dungeons and a demon-occupied dead land ruled by the boss Satan. Tap the minimap to open a full world map with zone icons, portals and boss markers. Pixel-style fantasy look, similar to classic Zelda-like adventures.">
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&display=swap');
@@ -1169,6 +1169,735 @@
 
     const cam = { x: 0, y: 0 };
 
+    /**
+     * ============================================================================
+     * AUDIO — âm thanh thủ tục (WebAudio), không cần file .mp3/.wav
+     *  • Quái / Boss : tiếng gầm, tru, kêu, đòn đánh, kỹ năng, chết
+     *  • Vũ khí      : mỗi kiểu (kiếm, song kiếm, búa, thương, đại kiếm, lưỡi hái, vuốt)
+     *                  có tiếng vung + tiếng trúng riêng; nội tại (sét, băng, lửa...) có âm riêng
+     *  • Môi trường  : nền gió / hang / dung nham / hư không... theo từng khu vực + âm ngẫu nhiên
+     *                  (chim, dế, ếch, nhỏ giọt, sấm...), bước chân theo địa hình
+     *  • Khác        : UI, vàng, nhặt đồ, lên cấp, nhiệm vụ, rèn đồ, nông trại, cổng dịch chuyển
+     *  Phím V: bật/tắt âm • Phím [ ]: giảm/tăng âm lượng • Có nút 🔊 trên màn hình
+     * ============================================================================
+     */
+    const SFX = (() => {
+      const KEY = 'meo_hiep_si_audio';
+      let ac = null, master = null, sfxBus = null, ambBus = null, comp = null;
+      let noiseBuf = null, brownBuf = null;
+      let muted = false, vol = 0.8, raw = false;
+      let active = 0, stepAlt = 0, hbT = 0, ambT = 0;
+      const lastT = {};
+      const A = {};               // các lớp âm nền
+      let zoneWant = null, zoneCur = null;
+      try {
+        const s = JSON.parse(localStorage.getItem(KEY) || '{}');
+        if (typeof s.muted === 'boolean') muted = s.muted;
+        if (typeof s.vol === 'number') vol = Math.min(1, Math.max(0, s.vol));
+      } catch (e) { /* bỏ qua */ }
+      const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ muted, vol })); } catch (e) { /* bỏ qua */ } };
+      const R = (a, b) => a + Math.random() * (b - a);
+      const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
+      /* ---------- khởi tạo ---------- */
+      function init(override) {
+        if (ac && !override) return ac;
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          ac = override || (AC ? new AC({ latencyHint: 'interactive' }) : null);
+        } catch (e) { ac = null; }
+        if (!ac) return null;
+        comp = ac.createDynamicsCompressor();
+        comp.threshold.value = raw ? 0 : -10; comp.knee.value = 12; comp.ratio.value = raw ? 1 : 4;
+        comp.attack.value = 0.004; comp.release.value = 0.22;
+        master = ac.createGain(); master.gain.value = raw ? 1 : (muted ? 0 : vol);
+        sfxBus = ac.createGain(); sfxBus.gain.value = 1;
+        ambBus = ac.createGain(); ambBus.gain.value = 0.6;
+        sfxBus.connect(comp); ambBus.connect(comp); comp.connect(master); master.connect(ac.destination);
+        const n = ac.sampleRate * 2;
+        noiseBuf = ac.createBuffer(1, n, ac.sampleRate);
+        brownBuf = ac.createBuffer(1, n, ac.sampleRate);
+        const a = noiseBuf.getChannelData(0), b = brownBuf.getChannelData(0);
+        let last = 0;
+        for (let i = 0; i < n; i++) {
+          const w = Math.random() * 2 - 1;
+          a[i] = w;
+          last = (last + 0.02 * w) / 1.02; b[i] = last * 3.5;
+        }
+        if (!override) { for (const k in A) delete A[k]; zoneCur = null; }
+        return ac;
+      }
+
+      /* ---------- khối dựng âm cơ bản ---------- */
+      const distCache = {};
+      function distCurve(k) {
+        if (distCache[k]) return distCache[k];
+        const n = 512, c = new Float32Array(n);
+        for (let i = 0; i < n; i++) { const x = i * 2 / n - 1; c[i] = ((3 + k) * x * 20 * Math.PI / 180) / (Math.PI + k * Math.abs(x)); }
+        return (distCache[k] = c);
+      }
+      // Dao động: o = {type,f,f2,pts,dur,vol,a,sus,det,vib:[hz,depth],am:[hz,depth],lp,lp2,ft,q,dist}
+      function tone(d, t, o) {
+        const dur = o.dur || 0.2, osc = ac.createOscillator();
+        osc.type = o.type || 'sine';
+        if (o.pts) {
+          osc.frequency.setValueAtTime(Math.max(18, o.pts[0][1]), t + o.pts[0][0]);
+          for (let i = 1; i < o.pts.length; i++) osc.frequency.exponentialRampToValueAtTime(Math.max(18, o.pts[i][1]), t + o.pts[i][0]);
+        } else {
+          osc.frequency.setValueAtTime(Math.max(18, o.f), t);
+          if (o.f2) osc.frequency.exponentialRampToValueAtTime(Math.max(18, o.f2), t + dur);
+        }
+        if (o.det) osc.detune.value = o.det;
+        if (o.vib) {
+          const l = ac.createOscillator(), lg = ac.createGain();
+          l.frequency.value = o.vib[0]; lg.gain.value = o.vib[1];
+          l.connect(lg); lg.connect(osc.frequency); l.start(t); l.stop(t + dur + 0.1);
+        }
+        let n = osc;
+        if (o.dist) { const w = ac.createWaveShaper(); w.curve = distCurve(o.dist); w.oversample = '2x'; n.connect(w); n = w; }
+        if (o.lp) {
+          const f = ac.createBiquadFilter(); f.type = o.ft || 'lowpass'; f.Q.value = o.q || 0.8;
+          f.frequency.setValueAtTime(o.lp, t);
+          if (o.lp2) f.frequency.exponentialRampToValueAtTime(Math.max(20, o.lp2), t + dur);
+          n.connect(f); n = f;
+        }
+        if (o.am) {
+          const amg = ac.createGain(), l = ac.createOscillator(), lg = ac.createGain();
+          amg.gain.value = 1 - o.am[1] / 2; l.frequency.value = o.am[0]; lg.gain.value = o.am[1] / 2;
+          l.connect(lg); lg.connect(amg.gain); l.start(t); l.stop(t + dur + 0.1);
+          n.connect(amg); n = amg;
+        }
+        const g = ac.createGain(), a = o.a == null ? 0.006 : o.a, v = o.vol == null ? 0.25 : o.vol;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(v, t + a);
+        if (o.sus) g.gain.setValueAtTime(v, t + Math.max(a, dur * o.sus));
+        g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        n.connect(g); g.connect(d);
+        osc.start(t); osc.stop(t + dur + 0.05);
+      }
+      // Nhiễu: o = {dur,vol,a,sus,ft,f,f2,q,am:[hz,depth],brown,rate}
+      function nz(d, t, o) {
+        const dur = o.dur || 0.15, s = ac.createBufferSource();
+        s.buffer = o.brown ? brownBuf : noiseBuf; s.loop = true; s.playbackRate.value = o.rate || 1;
+        const f = ac.createBiquadFilter(); f.type = o.ft || 'bandpass'; f.Q.value = o.q || 1;
+        f.frequency.setValueAtTime(o.f || 1000, t);
+        if (o.f2) f.frequency.exponentialRampToValueAtTime(Math.max(20, o.f2), t + dur);
+        s.connect(f);
+        let n = f;
+        if (o.am) {
+          const amg = ac.createGain(), l = ac.createOscillator(), lg = ac.createGain();
+          amg.gain.value = 1 - o.am[1] / 2; l.frequency.value = o.am[0]; lg.gain.value = o.am[1] / 2;
+          l.connect(lg); lg.connect(amg.gain); l.start(t); l.stop(t + dur + 0.1);
+          n.connect(amg); n = amg;
+        }
+        const g = ac.createGain(), a = o.a == null ? 0.004 : o.a, v = o.vol == null ? 0.2 : o.vol;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(v, t + a);
+        if (o.sus) g.gain.setValueAtTime(v, t + Math.max(a, dur * o.sus));
+        g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        n.connect(g); g.connect(d);
+        s.start(t, Math.random() * 1.5); s.stop(t + dur + 0.05);
+      }
+      const seq = (n, step, fn) => { for (let i = 0; i < n; i++) fn(i, i * step); };
+
+      /* ---------- Giọng nói quái (theo họ) ---------- */
+      function growl(d, t, f, dur, v, rough) {
+        tone(d, t, { type: 'sawtooth', pts: [[0, f * 1.1], [dur * 0.5, f], [dur, f * 0.78]], dur, vol: v, a: 0.03, lp: f * 6, lp2: f * 2.5, q: 1.5, am: [rough || 28, 0.85], sus: 0.5 });
+        tone(d, t, { type: 'square', f: f * 0.5, f2: f * 0.4, dur, vol: v * 0.5, a: 0.04, lp: f * 3, am: [(rough || 28) * 0.8, 0.9] });
+        nz(d, t, { ft: 'bandpass', f: f * 5, f2: f * 3, q: 0.9, dur, vol: v * 0.45, a: 0.03, am: [rough || 28, 0.8] });
+      }
+      function howl(d, t, f, dur, v, vf) {
+        tone(d, t, { type: 'sine', pts: [[0, f], [dur * 0.35, f * 1.9], [dur * 0.7, f * 1.75], [dur, f * 1.05]], dur, vol: v, a: dur * 0.2, sus: 0.7, vib: [5.5, f * 0.025 * (vf || 1)] });
+        tone(d, t, { type: 'triangle', pts: [[0, f * 2], [dur * 0.35, f * 3.8], [dur * 0.7, f * 3.5], [dur, f * 2.1]], dur, vol: v * 0.35, a: dur * 0.25, sus: 0.7, vib: [5.5, f * 0.05 * (vf || 1)] });
+        nz(d, t, { ft: 'bandpass', f: f * 4, q: 2, dur, vol: v * 0.12, a: dur * 0.2, sus: 0.6 });
+      }
+      function roar(d, t, p) {
+        const f = p.f || 60, dur = p.dur || 0.8, v = p.v || 0.3, lp = p.lp || 900;
+        tone(d, t, { type: 'sawtooth', pts: [[0, f * 1.3], [dur * 0.18, f * 1.7], [dur, f * 0.7]], dur, vol: v, a: 0.05, lp, lp2: lp * 0.35, q: 1.2, am: [p.am || 22, 0.7], dist: p.dist || 0, sus: 0.45 });
+        tone(d, t, { type: 'square', pts: [[0, f * 0.65], [dur, f * 0.35]], dur, vol: v * 0.5, a: 0.06, lp: lp * 0.6, am: [(p.am || 22) * 1.3, 0.6] });
+        tone(d, t, { type: 'sine', f: f * 0.5, f2: f * 0.3, dur: dur * 1.1, vol: v * 0.7, a: 0.08 });
+        nz(d, t, { ft: 'bandpass', f: p.nf || 700, f2: (p.nf || 700) * 0.5, q: 0.8, dur, vol: v * 0.55, a: 0.04, sus: 0.5 });
+        if (p.hiss) nz(d, t + dur * 0.1, { ft: 'highpass', f: 3500, dur: dur * 0.7, vol: v * 0.18, a: 0.1 });
+      }
+      function choir(d, t, notes, dur, v) {
+        notes.forEach((f, i) => {
+          tone(d, t + i * 0.03, { type: i % 2 ? 'triangle' : 'sine', f, dur, vol: v / notes.length * 1.7, a: dur * 0.3, sus: 0.6, vib: [5 + i * 0.3, f * 0.008], det: (i - 1.5) * 5, lp: 2600 });
+          tone(d, t + i * 0.03, { type: 'sine', f: f * 2, dur: dur * 0.9, vol: v / notes.length * 0.5, a: dur * 0.35, sus: 0.5, vib: [5.4, f * 0.01] });
+        });
+      }
+      function shatter(d, t, v) {
+        nz(d, t, { ft: 'highpass', f: 5000, dur: 0.3, vol: v * 0.5, a: 0.001 });
+        seq(7, 0.035, (i, o) => tone(d, t + o, { type: 'sine', f: R(2800, 6200), f2: R(1500, 3000), dur: R(0.1, 0.25), vol: v * 0.22, a: 0.001 }));
+      }
+      function squelch(d, t, f, dur, v, up) {
+        tone(d, t, { type: 'sine', pts: up ? [[0, f * 0.8], [dur * 0.7, f * 1.9]] : [[0, f * 1.8], [dur, f * 0.5]], dur, vol: v, a: 0.01 });
+        nz(d, t, { ft: 'lowpass', f: 900, f2: 300, q: 0.7, dur: dur * 0.9, vol: v * 0.7, a: 0.01 });
+      }
+      function bubbles(d, t, n, f, v, span) {
+        for (let i = 0; i < n; i++) tone(d, t + R(0, span), { type: 'sine', pts: [[0, f * R(0.8, 1.5)], [0.07, f * R(2, 3)]], dur: 0.08, vol: v, a: 0.003 });
+      }
+
+      const VO = {
+        slime: {
+          idle: (d, t) => bubbles(d, t, 2, 300, 0.05, 0.25),
+          aggro: (d, t) => { squelch(d, t, 240, 0.22, 0.14, true); },
+          windup: (d, t) => tone(d, t, { type: 'sine', f: 260, f2: 380, dur: 0.3, vol: 0.09, vib: [14, 40] }),
+          attack: (d, t) => { nz(d, t, { ft: 'lowpass', f: 2500, f2: 400, dur: 0.12, vol: 0.22 }); tone(d, t, { f: 420, f2: 160, dur: 0.12, vol: 0.14 }); },
+          hurt: (d, t) => squelch(d, t, 300, 0.12, 0.15, false),
+          die: (d, t) => { squelch(d, t, 280, 0.35, 0.18, false); bubbles(d, t + 0.05, 5, 380, 0.07, 0.4); nz(d, t, { ft: 'lowpass', f: 1500, f2: 200, dur: 0.4, vol: 0.12 }); }
+        },
+        tslime: {
+          idle: (d, t) => bubbles(d, t, 3, 240, 0.06, 0.3),
+          aggro: (d, t) => { squelch(d, t, 190, 0.28, 0.14, true); bubbles(d, t, 3, 220, 0.07, 0.25); },
+          windup: (d, t) => { bubbles(d, t, 4, 260, 0.07, 0.3); },
+          attack: (d, t) => { nz(d, t, { ft: 'lowpass', f: 2000, f2: 300, dur: 0.14, vol: 0.2 }); bubbles(d, t, 3, 300, 0.08, 0.1); },
+          hurt: (d, t) => { squelch(d, t, 240, 0.14, 0.14, false); bubbles(d, t, 2, 280, 0.06, 0.1); },
+          die: (d, t) => { squelch(d, t, 220, 0.45, 0.17, false); bubbles(d, t, 8, 300, 0.07, 0.5); nz(d, t, { ft: 'bandpass', f: 1200, dur: 0.5, vol: 0.06 }); }
+        },
+        fslime: {
+          idle: (d, t) => { bubbles(d, t, 2, 200, 0.05, 0.3); nz(d, t, { ft: 'highpass', f: 4000, dur: 0.25, vol: 0.03 }); },
+          aggro: (d, t) => { squelch(d, t, 170, 0.28, 0.14, true); nz(d, t, { ft: 'highpass', f: 3500, dur: 0.4, vol: 0.06 }); },
+          windup: (d, t) => { nz(d, t, { ft: 'bandpass', f: 800, f2: 2400, dur: 0.35, vol: 0.1, a: 0.2 }); },
+          attack: (d, t) => { nz(d, t, { ft: 'lowpass', f: 3000, f2: 300, dur: 0.16, vol: 0.22 }); nz(d, t, { ft: 'highpass', f: 4000, dur: 0.25, vol: 0.08 }); },
+          hurt: (d, t) => { squelch(d, t, 220, 0.12, 0.14, false); nz(d, t, { ft: 'highpass', f: 4500, dur: 0.12, vol: 0.07 }); },
+          die: (d, t) => { squelch(d, t, 200, 0.4, 0.17, false); nz(d, t, { ft: 'highpass', f: 3000, dur: 0.5, vol: 0.12 }); tone(d, t + 0.05, { f: 120, f2: 40, dur: 0.3, vol: 0.2 }); }
+        },
+        wolf: {
+          idle: (d, t) => growl(d, t, 105, 0.5, 0.06, 24),
+          aggro: (d, t) => growl(d, t, 115, 0.65, 0.17, 26),
+          windup: (d, t) => growl(d, t, 130, 0.25, 0.11, 34),
+          attack: (d, t) => { nz(d, t, { ft: 'highpass', f: 2200, dur: 0.06, vol: 0.2, a: 0.001 }); tone(d, t, { type: 'square', f: 320, f2: 110, dur: 0.07, vol: 0.1, lp: 1500 }); growl(d, t, 140, 0.14, 0.1, 40); },
+          hurt: (d, t) => tone(d, t, { type: 'sawtooth', pts: [[0, 620], [0.12, 400]], dur: 0.15, vol: 0.14, lp: 1800, ft: 'bandpass', q: 2 }),
+          die: (d, t) => tone(d, t, { type: 'sawtooth', pts: [[0, 560], [0.5, 190]], dur: 0.55, vol: 0.14, lp: 1500, ft: 'bandpass', q: 2, vib: [9, 22] }),
+          howl: (d, t) => howl(d, t, 300, 1.6, 0.16)
+        },
+        frostwolf: {
+          idle: (d, t) => { growl(d, t, 125, 0.45, 0.06, 26); },
+          aggro: (d, t) => { growl(d, t, 135, 0.6, 0.15, 26); tone(d, t + 0.1, { f: 3200, f2: 2400, dur: 0.3, vol: 0.03 }); },
+          windup: (d, t) => growl(d, t, 150, 0.25, 0.1, 34),
+          attack: (d, t) => { nz(d, t, { ft: 'highpass', f: 3000, dur: 0.07, vol: 0.2, a: 0.001 }); tone(d, t, { f: 2800, f2: 1800, dur: 0.1, vol: 0.05 }); growl(d, t, 150, 0.14, 0.1, 40); },
+          hurt: (d, t) => tone(d, t, { type: 'sawtooth', pts: [[0, 700], [0.12, 450]], dur: 0.15, vol: 0.13, lp: 2200, ft: 'bandpass', q: 2 }),
+          die: (d, t) => { tone(d, t, { type: 'sawtooth', pts: [[0, 640], [0.5, 220]], dur: 0.55, vol: 0.13, lp: 1800, ft: 'bandpass', q: 2, vib: [9, 22] }); shatter(d, t + 0.3, 0.12); },
+          howl: (d, t) => { howl(d, t, 360, 1.4, 0.15); tone(d, t, { f: 3500, f2: 2600, dur: 1, vol: 0.02 }); }
+        },
+        hellhound: {
+          idle: (d, t) => growl(d, t, 78, 0.55, 0.07, 22),
+          aggro: (d, t) => { nz(d, t, { ft: 'bandpass', f: 600, f2: 300, dur: 0.1, vol: 0.2, a: 0.001 }); growl(d, t + 0.08, 85, 0.7, 0.2, 30); tone(d, t, { type: 'sawtooth', f: 90, f2: 70, dist: 40, dur: 0.6, vol: 0.06, lp: 800 }); },
+          windup: (d, t) => { growl(d, t, 95, 0.25, 0.12, 36); nz(d, t, { ft: 'highpass', f: 3000, dur: 0.2, vol: 0.04 }); },
+          attack: (d, t) => { nz(d, t, { ft: 'highpass', f: 2200, dur: 0.07, vol: 0.22, a: 0.001 }); growl(d, t, 100, 0.18, 0.14, 40); nz(d, t, { ft: 'bandpass', f: 1500, dur: 0.2, vol: 0.08 }); },
+          hurt: (d, t) => tone(d, t, { type: 'sawtooth', pts: [[0, 480], [0.14, 260]], dur: 0.17, vol: 0.14, lp: 1600, ft: 'bandpass', q: 2, dist: 20 }),
+          die: (d, t) => { tone(d, t, { type: 'sawtooth', pts: [[0, 420], [0.7, 110]], dur: 0.75, vol: 0.15, lp: 1400, ft: 'bandpass', q: 2, vib: [8, 20], dist: 20 }); nz(d, t, { ft: 'highpass', f: 3500, dur: 0.5, vol: 0.07 }); },
+          howl: (d, t) => howl(d, t, 200, 1.5, 0.16, 1.4)
+        },
+        boar: {
+          idle: (d, t) => tone(d, t, { type: 'sawtooth', pts: [[0, 120], [0.15, 150], [0.35, 100]], dur: 0.4, vol: 0.07, lp: 600, q: 2, am: [38, 0.6] }),
+          aggro: (d, t) => { tone(d, t, { type: 'sawtooth', pts: [[0, 520], [0.12, 880], [0.35, 440]], dur: 0.4, vol: 0.14, lp: 2400, ft: 'bandpass', q: 2.2, vib: [20, 40] }); nz(d, t, { ft: 'bandpass', f: 500, dur: 0.2, vol: 0.12 }); },
+          windup: (d, t) => seq(2, 0.13, (i, o) => nz(d, t + o, { ft: 'bandpass', f: 700, f2: 300, q: 1.2, dur: 0.12, vol: 0.17, a: 0.01 })),
+          attack: (d, t) => { tone(d, t, { f: 110, f2: 50, dur: 0.14, vol: 0.28 }); nz(d, t, { ft: 'lowpass', f: 900, f2: 200, dur: 0.1, vol: 0.2 }); },
+          hurt: (d, t) => tone(d, t, { type: 'sawtooth', pts: [[0, 780], [0.12, 520]], dur: 0.16, vol: 0.14, lp: 2400, ft: 'bandpass', q: 2.5, vib: [22, 40] }),
+          die: (d, t) => tone(d, t, { type: 'sawtooth', pts: [[0, 880], [0.15, 960], [0.6, 160]], dur: 0.65, vol: 0.15, lp: 2200, ft: 'bandpass', q: 2.2, vib: [20, 45] }),
+          charge: (d, t) => { growl(d, t, 110, 0.35, 0.14, 40); }
+        },
+        shade: {
+          idle: (d, t) => nz(d, t, { ft: 'bandpass', f: 2200, q: 6, dur: 0.6, vol: 0.04, a: 0.2, am: [4, 0.9] }),
+          aggro: (d, t) => { tone(d, t, { pts: [[0, 330], [0.4, 560], [0.9, 280]], dur: 0.95, vol: 0.12, a: 0.2, vib: [6, 14], am: [5, 0.5], sus: 0.5 }); tone(d, t, { type: 'triangle', pts: [[0, 495], [0.4, 840], [0.9, 420]], dur: 0.95, vol: 0.04, a: 0.25, vib: [6, 18] }); nz(d, t, { ft: 'highpass', f: 5000, dur: 0.8, vol: 0.025, a: 0.3 }); },
+          windup: (d, t) => tone(d, t, { pts: [[0, 250], [0.35, 600]], dur: 0.38, vol: 0.09, a: 0.15, vib: [7, 10] }),
+          attack: (d, t) => { nz(d, t, { ft: 'bandpass', f: 1200, f2: 3500, dur: 0.18, vol: 0.18 }); tone(d, t, { pts: [[0, 700], [0.18, 300]], dur: 0.2, vol: 0.09, vib: [8, 20] }); },
+          hurt: (d, t) => tone(d, t, { pts: [[0, 720], [0.18, 380]], dur: 0.2, vol: 0.12, vib: [10, 18], am: [20, 0.7] }),
+          die: (d, t) => { tone(d, t, { pts: [[0, 600], [0.5, 800], [1.2, 150]], dur: 1.25, vol: 0.14, a: 0.05, vib: [6, 20], am: [8, 0.6] }); nz(d, t, { ft: 'bandpass', f: 300, f2: 4000, dur: 0.9, vol: 0.06, a: 0.5 }); }
+        },
+        imp: {
+          idle: (d, t) => seq(2, 0.09, (i, o) => tone(d, t + o, { type: 'square', pts: [[0, R(1000, 1500)], [0.05, R(1500, 2100)]], dur: 0.06, vol: 0.04, lp: 3500 })),
+          aggro: (d, t) => seq(5, 0.075, (i, o) => tone(d, t + o, { type: 'square', pts: [[0, 900 + i * 90], [0.05, 1500 + i * 120]], dur: 0.06, vol: 0.075, lp: 3800 })),
+          windup: (d, t) => tone(d, t, { type: 'sawtooth', f: 500, f2: 1100, dur: 0.25, vol: 0.07, lp: 2800, vib: [18, 40] }),
+          attack: (d, t) => { nz(d, t, { ft: 'highpass', f: 3500, dur: 0.1, vol: 0.18 }); tone(d, t, { type: 'square', f: 1400, f2: 700, dur: 0.08, vol: 0.08, lp: 3000 }); },
+          hurt: (d, t) => tone(d, t, { type: 'sawtooth', pts: [[0, 1500], [0.14, 700]], dur: 0.17, vol: 0.11, lp: 3000, ft: 'bandpass', q: 3 }),
+          die: (d, t) => { tone(d, t, { type: 'sawtooth', pts: [[0, 1600], [0.5, 380]], dur: 0.55, vol: 0.12, lp: 3000, ft: 'bandpass', q: 3, vib: [16, 70] }); nz(d, t + 0.1, { ft: 'highpass', f: 3000, dur: 0.5, vol: 0.08 }); }
+        },
+        demonbrute: {
+          idle: (d, t) => roar(d, t, { f: 62, dur: 0.5, v: 0.07, lp: 500, am: 14 }),
+          aggro: (d, t) => roar(d, t, { f: 66, dur: 0.75, v: 0.22, lp: 800, dist: 8 }),
+          windup: (d, t) => roar(d, t, { f: 72, dur: 0.3, v: 0.1, lp: 600 }),
+          attack: (d, t) => { tone(d, t, { f: 95, f2: 40, dur: 0.28, vol: 0.4 }); nz(d, t, { ft: 'lowpass', f: 1400, f2: 150, dur: 0.22, vol: 0.28 }); nz(d, t, { ft: 'highpass', f: 2500, dur: 0.05, vol: 0.12, a: 0.001 }); },
+          hurt: (d, t) => roar(d, t, { f: 90, dur: 0.22, v: 0.15, lp: 900 }),
+          die: (d, t) => { roar(d, t, { f: 70, dur: 0.95, v: 0.22, lp: 700 }); tone(d, t + 0.8, { f: 70, f2: 30, dur: 0.3, vol: 0.3 }); },
+          charge: (d, t) => roar(d, t, { f: 80, dur: 0.4, v: 0.15, lp: 800 })
+        },
+        // ===== BOSS =====
+        bear: {
+          idle: (d, t) => roar(d, t, { f: 52, dur: 0.7, v: 0.08, lp: 500, am: 12 }),
+          aggro: (d, t) => roar(d, t, { f: 56, dur: 1.2, v: 0.32, lp: 950, nf: 600 }),
+          windup: (d, t) => roar(d, t, { f: 60, dur: 0.35, v: 0.14, lp: 700 }),
+          attack: (d, t) => { nz(d, t, { ft: 'bandpass', f: 400, f2: 1800, dur: 0.22, vol: 0.28 }); tone(d, t + 0.08, { f: 85, f2: 40, dur: 0.25, vol: 0.38 }); },
+          windup2: (d, t) => { seq(3, 0.16, (i, o) => tone(d, t + o, { f: 70, f2: 38, dur: 0.14, vol: 0.28 })); },
+          charge: (d, t) => roar(d, t, { f: 58, dur: 0.5, v: 0.25, lp: 900 }),
+          hurt: (d, t) => roar(d, t, { f: 75, dur: 0.28, v: 0.2, lp: 900 }),
+          roar: (d, t) => roar(d, t, { f: 54, dur: 1.5, v: 0.38, lp: 1000, nf: 550, am: 20 }),
+          die: (d, t) => { roar(d, t, { f: 60, dur: 1.9, v: 0.34, lp: 800 }); tone(d, t + 1.6, { f: 80, f2: 28, dur: 0.6, vol: 0.5 }); nz(d, t + 1.6, { ft: 'lowpass', f: 1200, f2: 100, dur: 0.6, vol: 0.3 }); }
+        },
+        dragon: {
+          idle: (d, t) => nz(d, t, { ft: 'lowpass', f: 400, q: 0.7, dur: 0.9, vol: 0.07, a: 0.4, brown: true }),
+          aggro: (d, t) => roar(d, t, { f: 46, dur: 1.7, v: 0.36, lp: 1500, dist: 15, nf: 1100, hiss: true, am: 26 }),
+          windup: (d, t) => { nz(d, t, { ft: 'bandpass', f: 300, f2: 900, dur: 0.3, vol: 0.18, a: 0.1 }); roar(d, t, { f: 52, dur: 0.3, v: 0.12, lp: 800 }); },
+          attack: (d, t) => { nz(d, t, { ft: 'bandpass', f: 500, f2: 2600, dur: 0.22, vol: 0.28 }); tone(d, t + 0.06, { f: 90, f2: 36, dur: 0.3, vol: 0.4 }); },
+          hurt: (d, t) => roar(d, t, { f: 70, dur: 0.35, v: 0.2, lp: 1500, dist: 10 }),
+          roar: (d, t) => roar(d, t, { f: 44, dur: 1.9, v: 0.4, lp: 1600, dist: 18, nf: 1200, hiss: true, am: 28 }),
+          die: (d, t) => { roar(d, t, { f: 50, dur: 2.4, v: 0.38, lp: 1400, dist: 15, hiss: true }); tone(d, t + 1.5, { f: 90, f2: 24, dur: 1, vol: 0.5 }); nz(d, t + 1.5, { ft: 'lowpass', f: 2500, f2: 120, dur: 1.2, vol: 0.4 }); nz(d, t + 1.7, { ft: 'highpass', f: 3000, dur: 1.3, vol: 0.1, a: 0.1 }); }
+        },
+        seraph: {
+          idle: (d, t) => choir(d, t, [293.7, 440], 1.4, 0.05),
+          aggro: (d, t) => { choir(d, t, [293.7, 370, 440, 587.3], 2.0, 0.22); tone(d, t + 0.4, { type: 'sine', f: 1760, dur: 1.4, vol: 0.07 }); },
+          windup: (d, t) => { choir(d, t, [440, 587.3], 0.5, 0.1); },
+          attack: (d, t) => { nz(d, t, { ft: 'bandpass', f: 900, f2: 4500, dur: 0.22, vol: 0.2 }); tone(d, t, { type: 'sine', f: 1568, dur: 0.4, vol: 0.1 }); tone(d, t, { type: 'sine', f: 2349, dur: 0.4, vol: 0.06 }); },
+          hurt: (d, t) => { tone(d, t, { type: 'triangle', f: 1320, f2: 1250, dur: 0.3, vol: 0.1, det: 25 }); tone(d, t, { type: 'triangle', f: 1400, dur: 0.3, vol: 0.08 }); },
+          roar: (d, t) => { choir(d, t, [293.7, 370, 440, 587.3, 740], 2.4, 0.3); },
+          die: (d, t) => { choir(d, t, [587.3, 440, 370, 293.7], 3.0, 0.28); shatter(d, t + 0.4, 0.3); tone(d, t + 0.4, { f: 100, f2: 30, dur: 1.2, vol: 0.4 }); seq(6, 0.18, (i, o) => tone(d, t + 0.6 + o, { type: 'sine', f: 2093 - i * 180, dur: 0.8, vol: 0.07 })); }
+        },
+        fenrir: {
+          idle: (d, t) => growl(d, t, 70, 0.7, 0.08, 18),
+          aggro: (d, t) => { howl(d, t, 190, 2.0, 0.3, 1.2); growl(d, t + 1.7, 72, 0.6, 0.2, 22); nz(d, t, { ft: 'highpass', f: 5000, dur: 1.4, vol: 0.04, a: 0.5 }); },
+          howl: (d, t) => { howl(d, t, 210, 2.2, 0.3, 1.2); },
+          windup: (d, t) => growl(d, t, 78, 0.35, 0.16, 30),
+          attack: (d, t) => { nz(d, t, { ft: 'highpass', f: 2400, dur: 0.08, vol: 0.25, a: 0.001 }); growl(d, t, 90, 0.22, 0.2, 38); tone(d, t, { f: 2600, f2: 1600, dur: 0.15, vol: 0.05 }); },
+          windup2: (d, t) => growl(d, t, 75, 0.45, 0.17, 26),
+          charge: (d, t) => growl(d, t, 82, 0.5, 0.2, 30),
+          hurt: (d, t) => tone(d, t, { type: 'sawtooth', pts: [[0, 360], [0.2, 220]], dur: 0.24, vol: 0.18, lp: 1600, ft: 'bandpass', q: 2 }),
+          die: (d, t) => { howl(d, t, 230, 2.6, 0.28, 1.4); shatter(d, t + 1.5, 0.3); tone(d, t + 1.6, { f: 80, f2: 28, dur: 0.8, vol: 0.4 }); }
+        },
+        cerberus: {
+          idle: (d, t) => { growl(d, t, 70, 0.7, 0.05, 20); growl(d, t + 0.05, 78, 0.7, 0.04, 24); },
+          aggro: (d, t) => { growl(d, t, 66, 1.4, 0.22, 20); growl(d, t + 0.07, 76, 1.3, 0.2, 26); growl(d, t + 0.14, 88, 1.2, 0.18, 32); tone(d, t, { f: 38, f2: 30, dur: 1.5, vol: 0.2, a: 0.3 }); },
+          windup: (d, t) => { growl(d, t, 70, 0.35, 0.12, 30); growl(d, t + 0.04, 82, 0.35, 0.1, 36); },
+          attack: (d, t) => { nz(d, t, { ft: 'highpass', f: 2200, dur: 0.08, vol: 0.22, a: 0.001 }); growl(d, t, 85, 0.2, 0.18, 40); growl(d, t + 0.03, 95, 0.2, 0.15, 44); tone(d, t, { f: 100, f2: 40, dur: 0.2, vol: 0.3 }); },
+          windup2: (d, t) => { growl(d, t, 72, 0.45, 0.16, 28); },
+          charge: (d, t) => { growl(d, t, 74, 0.5, 0.18, 30); growl(d, t + 0.05, 88, 0.5, 0.14, 34); },
+          hurt: (d, t) => { tone(d, t, { type: 'sawtooth', pts: [[0, 300], [0.2, 170]], dur: 0.24, vol: 0.17, lp: 1400, ft: 'bandpass', q: 2, dist: 10 }); tone(d, t + 0.04, { type: 'sawtooth', pts: [[0, 360], [0.2, 200]], dur: 0.24, vol: 0.12, lp: 1400, ft: 'bandpass', q: 2 }); },
+          die: (d, t) => { growl(d, t, 70, 2.2, 0.26, 18); growl(d, t + 0.2, 82, 2.0, 0.22, 20); growl(d, t + 0.4, 94, 1.8, 0.2, 22); tone(d, t + 1.5, { f: 90, f2: 24, dur: 1.2, vol: 0.45 }); nz(d, t + 1.5, { ft: 'lowpass', f: 1800, f2: 80, dur: 1.2, vol: 0.3 }); }
+        },
+        satan: {
+          idle: (d, t) => roar(d, t, { f: 34, dur: 1.0, v: 0.09, lp: 450, am: 10 }),
+          aggro: (d, t) => { seq(4, 0.24, (i, o) => tone(d, t + o, { type: 'sawtooth', pts: [[0, 110 - i * 8], [0.18, 78 - i * 6]], dur: 0.2, vol: 0.28, lp: 700, dist: 25, a: 0.01 })); roar(d, t + 1.1, { f: 36, dur: 1.5, v: 0.4, lp: 900, dist: 25, nf: 500 }); tone(d, t, { f: 36, f2: 28, dur: 2.6, vol: 0.25, a: 0.4 }); },
+          windup: (d, t) => roar(d, t, { f: 42, dur: 0.4, v: 0.17, lp: 700, dist: 15 }),
+          attack: (d, t) => { nz(d, t, { ft: 'bandpass', f: 500, f2: 3000, dur: 0.24, vol: 0.3 }); tone(d, t + 0.06, { f: 80, f2: 28, dur: 0.35, vol: 0.45 }); nz(d, t + 0.06, { ft: 'lowpass', f: 1200, f2: 100, dur: 0.3, vol: 0.3 }); },
+          windup2: (d, t) => { seq(3, 0.15, (i, o) => tone(d, t + o, { f: 60, f2: 30, dur: 0.14, vol: 0.32 })); },
+          charge: (d, t) => roar(d, t, { f: 40, dur: 0.6, v: 0.28, lp: 900, dist: 20 }),
+          hurt: (d, t) => roar(d, t, { f: 58, dur: 0.3, v: 0.2, lp: 900, dist: 18 }),
+          roar: (d, t) => roar(d, t, { f: 34, dur: 2.0, v: 0.46, lp: 1000, dist: 28, nf: 600, am: 24 }),
+          die: (d, t) => { seq(5, 0.28, (i, o) => tone(d, t + o, { type: 'sawtooth', pts: [[0, 100 - i * 10], [0.2, 70 - i * 8]], dur: 0.22, vol: 0.28, lp: 700, dist: 25, a: 0.01 })); roar(d, t + 1.3, { f: 32, dur: 2.6, v: 0.44, lp: 1100, dist: 30, hiss: true }); tone(d, t + 2.6, { f: 90, f2: 20, dur: 1.4, vol: 0.55 }); nz(d, t + 2.6, { ft: 'lowpass', f: 3500, f2: 90, dur: 1.5, vol: 0.45 }); nz(d, t + 2.8, { ft: 'highpass', f: 2500, dur: 1.4, vol: 0.12, a: 0.2 }); }
+        }
+      };
+      VO.wolf.roar = VO.wolf.aggro; VO.boar.roar = VO.boar.aggro;
+      VO.demonbrute.roar = VO.demonbrute.aggro; VO.shade.roar = VO.shade.aggro; VO.imp.roar = VO.imp.aggro;
+      VO.slime.roar = VO.slime.aggro; VO.tslime.roar = VO.tslime.aggro; VO.fslime.roar = VO.fslime.aggro;
+      VO.frostwolf.roar = VO.frostwolf.aggro; VO.hellhound.roar = VO.hellhound.aggro;
+      for (const k of Object.keys(VO)) { if (!VO[k].howl) VO[k].howl = VO[k].roar || VO[k].aggro; if (!VO[k].windup2) VO[k].windup2 = VO[k].windup; if (!VO[k].charge) VO[k].charge = VO[k].windup; }
+
+      /* ---------- Hiệu ứng nguyên tố (phép / đạn / nova) ---------- */
+      const SKT = { spit: 'poison', bomb: 'fire', leap: 'wild', howl: 'wild', stomp: 'wild', roar: 'wild', embers: 'fire', holyfan: 'holy', smite: 'holy', icenova: 'ice', icefan: 'ice', blink: 'void', voidbolt: 'void', voidfan: 'void', voidrain: 'void', voidnova: 'void', summon: 'void', fireball: 'hell', hellfan: 'hell', sigil: 'hell', hellnova: 'hell' };
+      const COLK = { '#84cc16': 'poison', '#fb923c': 'fire', '#fde68a': 'holy', '#7dd3fc': 'ice', '#38bdf8': 'ice', '#d946ef': 'void', '#a855f7': 'void', '#e879f9': 'void', '#ef4444': 'hell', '#f97316': 'fire', '#dc2626': 'hell' };
+      function shot(d, t, k, n) {
+        for (let i = 0; i < n; i++) {
+          const o = i * 0.028;
+          if (k === 'poison') { nz(d, t + o, { ft: 'bandpass', f: 1400, f2: 500, dur: 0.16, vol: 0.2 }); tone(d, t + o, { f: 380, f2: 900, dur: 0.12, vol: 0.12 }); bubbles(d, t + o, 2, 400, 0.05, 0.08); }
+          else if (k === 'fire' || k === 'hell') { nz(d, t + o, { ft: 'bandpass', f: 500, f2: 2600, dur: 0.32, vol: 0.2 / Math.sqrt(n) * 1.4 }); tone(d, t + o, { type: 'sawtooth', f: k === 'hell' ? 150 : 220, f2: 90, dur: 0.25, vol: 0.07, lp: 800 }); }
+          else if (k === 'ice') { nz(d, t + o, { ft: 'highpass', f: 3500, f2: 7000, dur: 0.22, vol: 0.14 }); tone(d, t + o, { type: 'triangle', f: R(2200, 3200), f2: R(1400, 2000), dur: 0.2, vol: 0.07 }); }
+          else if (k === 'holy') { tone(d, t + o, { type: 'sine', f: 1046 * (1 + i * 0.12), f2: 1568, dur: 0.35, vol: 0.09 }); tone(d, t + o, { type: 'sine', f: 2093, dur: 0.3, vol: 0.04 }); nz(d, t + o, { ft: 'bandpass', f: 4000, dur: 0.18, vol: 0.06 }); }
+          else { tone(d, t + o, { type: 'sine', pts: [[0, 520], [0.2, 110]], dur: 0.24, vol: 0.18 }); tone(d, t + o, { type: 'square', f: 260, f2: 70, dur: 0.18, vol: 0.05, lp: 700 }); nz(d, t + o, { ft: 'bandpass', f: 900, f2: 300, dur: 0.15, vol: 0.06 }); }
+        }
+      }
+      function nova(d, t, k) {
+        tone(d, t, { f: 120, f2: 36, dur: 0.5, vol: 0.4 });
+        if (k === 'ice') { shatter(d, t, 0.35); nz(d, t, { ft: 'highpass', f: 2500, dur: 0.5, vol: 0.12 }); }
+        else if (k === 'void') { tone(d, t, { pts: [[0, 900], [0.4, 60]], dur: 0.5, vol: 0.18 }); tone(d, t + 0.04, { pts: [[0, 130], [0.4, 40]], dur: 0.6, vol: 0.3, dist: 10 }); nz(d, t, { ft: 'bandpass', f: 1200, f2: 150, dur: 0.5, vol: 0.14 }); }
+        else if (k === 'hell' || k === 'fire') { nz(d, t, { ft: 'lowpass', f: 3500, f2: 150, dur: 0.6, vol: 0.4 }); nz(d, t + 0.05, { ft: 'highpass', f: 2500, dur: 0.5, vol: 0.1 }); }
+        else if (k === 'holy') { tone(d, t, { f: 880, f2: 1760, dur: 0.6, vol: 0.12 }); tone(d, t, { f: 1320, f2: 2640, dur: 0.6, vol: 0.08 }); nz(d, t, { ft: 'highpass', f: 4000, dur: 0.4, vol: 0.1 }); }
+        else { nz(d, t, { ft: 'lowpass', f: 1500, f2: 100, dur: 0.5, vol: 0.38 }); nz(d, t, { ft: 'highpass', f: 2500, dur: 0.12, vol: 0.12, a: 0.001 }); }
+      }
+      function boomK(d, t, k, sc) {
+        const s = sc || 1;
+        tone(d, t, { f: 130, f2: 32, dur: 0.55 * s, vol: 0.5 });
+        nz(d, t, { ft: 'lowpass', f: 3500, f2: 120, dur: 0.55 * s, vol: 0.42, a: 0.002 });
+        if (k === 'holy') { tone(d, t, { f: 880, dur: 1.2, vol: 0.12 }); tone(d, t, { f: 1318, dur: 1.0, vol: 0.08 }); tone(d, t, { f: 1760, dur: 0.8, vol: 0.05 }); nz(d, t, { ft: 'highpass', f: 5000, dur: 0.4, vol: 0.1 }); }
+        else if (k === 'void') { tone(d, t, { pts: [[0, 600], [0.5, 50]], dur: 0.6, vol: 0.2, dist: 8 }); nz(d, t, { ft: 'bandpass', f: 800, f2: 120, dur: 0.6, vol: 0.18 }); }
+        else { nz(d, t + 0.02, { ft: 'highpass', f: 3000, dur: 0.4, vol: 0.1 }); seq(4, 0.07, (i, o) => nz(d, t + 0.1 + o, { ft: 'highpass', f: 4500, dur: 0.03, vol: 0.06, a: 0.001 })); }
+      }
+      function whistle(d, t, dur, k) {
+        const hi = k === 'holy' ? 2400 : k === 'void' ? 800 : 1700;
+        tone(d, t, { type: k === 'void' ? 'sawtooth' : 'sine', pts: [[0, hi], [dur, hi * 0.18]], dur, vol: 0.06, a: 0.05, lp: 3000 });
+        nz(d, t, { ft: 'bandpass', f: hi * 0.8, f2: hi * 0.12, q: 2, dur, vol: 0.06, a: 0.1 });
+      }
+
+      /* ---------- Thư viện âm thanh ---------- */
+      const LIB = {
+        // ----- UI & tiện ích -----
+        ui: (d, t) => { tone(d, t, { type: 'square', f: 880, f2: 620, dur: 0.05, vol: 0.06, lp: 3000 }); return 0.1; },
+        uiOpen: (d, t) => { tone(d, t, { type: 'triangle', f: 420, f2: 640, dur: 0.12, vol: 0.12 }); tone(d, t + 0.05, { f: 840, f2: 1000, dur: 0.1, vol: 0.07 }); return 0.25; },
+        uiClose: (d, t) => { tone(d, t, { type: 'triangle', f: 620, f2: 380, dur: 0.12, vol: 0.11 }); return 0.2; },
+        deny: (d, t) => { tone(d, t, { type: 'square', f: 200, f2: 150, dur: 0.09, vol: 0.09, lp: 900 }); tone(d, t + 0.1, { type: 'square', f: 170, f2: 120, dur: 0.12, vol: 0.09, lp: 900 }); return 0.3; },
+        coin: (d, t) => { tone(d, t, { f: 1318, dur: 0.12, vol: 0.13 }); tone(d, t + 0.07, { f: 1976, dur: 0.35, vol: 0.13 }); tone(d, t + 0.07, { type: 'triangle', f: 3950, dur: 0.2, vol: 0.035 }); return 0.5; },
+        pickup: (d, t) => { tone(d, t, { f: 988, f2: 1319, dur: 0.15, vol: 0.12 }); tone(d, t + 0.06, { f: 1568, dur: 0.18, vol: 0.07 }); return 0.3; },
+        pickupRare: (d, t) => { [659, 784, 988, 1319, 1760].forEach((f, i) => { tone(d, t + i * 0.08, { type: 'triangle', f, dur: 0.5, vol: 0.12 }); tone(d, t + i * 0.08, { f: f * 2, dur: 0.4, vol: 0.04 }); }); nz(d, t + 0.3, { ft: 'highpass', f: 6500, dur: 0.5, vol: 0.05, a: 0.1 }); return 1.1; },
+        levelup: (d, t) => { [523, 659, 784, 1047, 1319].forEach((f, i) => { tone(d, t + i * 0.09, { type: 'triangle', f, dur: 0.45, vol: 0.14 }); tone(d, t + i * 0.09, { f: f * 2, dur: 0.35, vol: 0.05 }); }); [523, 659, 784, 1047].forEach((f) => tone(d, t + 0.5, { type: 'triangle', f, dur: 1.1, vol: 0.09, a: 0.02 })); nz(d, t + 0.45, { ft: 'highpass', f: 6000, dur: 0.9, vol: 0.06, a: 0.05 }); return 1.8; },
+        questAccept: (d, t) => { tone(d, t, { type: 'triangle', f: 392, dur: 0.18, vol: 0.14 }); tone(d, t + 0.12, { type: 'triangle', f: 587, dur: 0.4, vol: 0.14 }); return 0.7; },
+        questDone: (d, t) => { [[392, 0], [392, 0.1], [392, 0.2], [523, 0.3], [659, 0.45], [784, 0.6]].forEach(([f, o]) => tone(d, t + o, { type: 'triangle', f, dur: o > 0.4 ? 0.7 : 0.18, vol: 0.14 })); tone(d, t + 0.6, { type: 'triangle', f: 1047, dur: 0.8, vol: 0.07 }); return 1.5; },
+        drink: (d, t, o) => { bubbles(d, t, 6, o.k === 'mp' ? 420 : 280, 0.1, 0.35); nz(d, t, { ft: 'lowpass', f: 900, dur: 0.4, vol: 0.06, a: 0.05 }); if (o.k === 'mp') { tone(d, t + 0.35, { f: 1568, dur: 0.5, vol: 0.09 }); tone(d, t + 0.42, { f: 2093, dur: 0.5, vol: 0.06 }); } else { tone(d, t + 0.4, { type: 'triangle', f: 523, f2: 659, dur: 0.3, vol: 0.09 }); tone(d, t + 0.46, { type: 'triangle', f: 784, dur: 0.4, vol: 0.07 }); } return 1; },
+        anvil: (d, t) => { [0, 0.28].forEach((o, k) => { nz(d, t + o, { ft: 'highpass', f: 3000, dur: 0.06, vol: 0.28 - k * 0.08, a: 0.001 }); [740, 1180, 1990, 3100].forEach((f) => tone(d, t + o, { f: f * (1 + k * 0.01), dur: 0.6, vol: 0.1 - k * 0.02, a: 0.001 })); tone(d, t + o, { f: 130, f2: 70, dur: 0.12, vol: 0.28 }); }); tone(d, t + 0.62, { type: 'triangle', f: 1568, dur: 0.6, vol: 0.1 }); tone(d, t + 0.7, { type: 'triangle', f: 2093, dur: 0.6, vol: 0.07 }); return 1.4; },
+        equipWeapon: (d, t) => { nz(d, t, { ft: 'highpass', f: 2500, f2: 7000, dur: 0.24, vol: 0.18 }); tone(d, t + 0.08, { type: 'triangle', f: 2400, f2: 3600, dur: 0.14, vol: 0.05 }); tone(d, t + 0.08, { f: 4100, dur: 0.3, vol: 0.03 }); return 0.4; },
+        equipArmor: (d, t) => { seq(4, 0.04, (i, o) => nz(d, t + o, { ft: 'bandpass', f: R(1800, 3500), q: 3, dur: 0.07, vol: 0.12 })); tone(d, t, { type: 'triangle', f: 600, f2: 380, dur: 0.12, vol: 0.08 }); return 0.4; },
+        harvest: (d, t) => { tone(d, t, { f: 500, f2: 900, dur: 0.07, vol: 0.14 }); nz(d, t, { ft: 'bandpass', f: 2500, dur: 0.14, vol: 0.08 }); tone(d, t + 0.06, { f: 1200, dur: 0.1, vol: 0.05 }); return 0.3; },
+        water: (d, t) => { nz(d, t, { ft: 'bandpass', f: 1200, f2: 2400, q: 0.8, dur: 0.55, vol: 0.13, a: 0.05 }); bubbles(d, t, 5, 500, 0.06, 0.45); return 0.7; },
+        moo: (d, t) => { tone(d, t, { type: 'sawtooth', pts: [[0, 165], [0.25, 135], [0.75, 92]], dur: 0.8, vol: 0.16, lp: 650, q: 2.5, vib: [5, 4], a: 0.08 }); return 1; },
+        baa: (d, t) => { tone(d, t, { type: 'sawtooth', pts: [[0, 390], [0.5, 300]], dur: 0.55, vol: 0.12, lp: 1100, ft: 'bandpass', q: 3, vib: [28, 26], a: 0.04 }); return 0.7; },
+        cluck: (d, t) => { seq(3, 0.1, (i, o) => tone(d, t + o, { type: 'triangle', pts: [[0, 520 + i * 40], [0.05, 800 + i * 40]], dur: 0.06, vol: 0.09, lp: 2500 })); return 0.5; },
+        portalCharge: (d, t, o) => { const k = +o.k || 0; tone(d, t, { f: 200 + k * 260, f2: 260 + k * 320, dur: 0.22, vol: 0.06, a: 0.03 }); tone(d, t, { type: 'triangle', f: 300 + k * 400, f2: 380 + k * 480, dur: 0.22, vol: 0.04, vib: [9, 10] }); return 0.3; },
+        teleport: (d, t) => { tone(d, t, { pts: [[0, 200], [0.4, 2000]], dur: 0.45, vol: 0.14, a: 0.05 }); tone(d, t, { type: 'triangle', pts: [[0, 300], [0.4, 3000]], dur: 0.45, vol: 0.05, a: 0.05 }); nz(d, t, { ft: 'bandpass', f: 400, f2: 5000, q: 0.7, dur: 0.5, vol: 0.14, a: 0.1 }); tone(d, t + 0.42, { f: 140, f2: 40, dur: 0.4, vol: 0.3 }); tone(d, t + 0.45, { pts: [[0, 1800], [0.5, 500]], dur: 0.5, vol: 0.09 }); return 1; },
+        // ----- Người chơi -----
+        hurt: (d, t) => { tone(d, t, { type: 'sawtooth', pts: [[0, 900], [0.07, 1150], [0.28, 520]], dur: 0.3, vol: 0.17, lp: 2600, ft: 'bandpass', q: 2.5, vib: [18, 40] }); nz(d, t, { ft: 'lowpass', f: 700, dur: 0.1, vol: 0.28, a: 0.001 }); tone(d, t, { f: 120, f2: 50, dur: 0.14, vol: 0.28 }); return 0.4; },
+        playerDie: (d, t) => { tone(d, t, { type: 'sawtooth', pts: [[0, 700], [0.25, 940], [1.0, 220]], dur: 1.1, vol: 0.18, lp: 2200, ft: 'bandpass', q: 2.2, vib: [6, 14] }); tone(d, t + 0.1, { f: 110, f2: 38, dur: 0.7, vol: 0.35 }); [392, 349, 311, 261].forEach((f, i) => tone(d, t + 0.5 + i * 0.28, { type: 'triangle', f, dur: 0.6, vol: 0.09 })); return 2; },
+        heartbeat: (d, t) => { tone(d, t, { f: 62, f2: 40, dur: 0.14, vol: 0.4 }); tone(d, t + 0.2, { f: 55, f2: 38, dur: 0.16, vol: 0.28 }); return 0.5; },
+        dodge: (d, t) => { nz(d, t, { ft: 'bandpass', f: 500, f2: 2600, dur: 0.2, vol: 0.14, a: 0.02 }); tone(d, t, { type: 'triangle', f: 400, f2: 900, dur: 0.12, vol: 0.04 }); return 0.3; },
+        combo: (d, t, o) => { const f = 660 * Math.pow(1.0595, Math.min(12, (o.n || 5) / 5 * 2)); tone(d, t, { type: 'triangle', f, f2: f * 1.5, dur: 0.18, vol: 0.09 }); tone(d, t + 0.05, { f: f * 2, dur: 0.2, vol: 0.05 }); return 0.4; },
+        step: (d, t, o) => {
+          const k = o.s, v = 0.5 + Math.random() * 0.3, p = 0.85 + Math.random() * 0.3;
+          if (k === 'stone') { nz(d, t, { ft: 'highpass', f: 1800 * p, dur: 0.03, vol: 0.09 * v, a: 0.001 }); tone(d, t, { f: 210 * p, f2: 120, dur: 0.05, vol: 0.06 * v }); }
+          else if (k === 'swamp') { nz(d, t, { ft: 'lowpass', f: 900 * p, f2: 250, dur: 0.12, vol: 0.12 * v, a: 0.01 }); if (Math.random() < 0.4) tone(d, t + 0.02, { pts: [[0, 200 * p], [0.07, 420 * p]], dur: 0.08, vol: 0.05 }); }
+          else if (k === 'snow') { nz(d, t, { ft: 'bandpass', f: 3200 * p, q: 1.2, dur: 0.1, vol: 0.1 * v, a: 0.005 }); nz(d, t + 0.02, { ft: 'bandpass', f: 4500 * p, dur: 0.06, vol: 0.05 * v }); }
+          else if (k === 'ash') { nz(d, t, { ft: 'bandpass', f: 1500 * p, q: 0.8, dur: 0.09, vol: 0.1 * v }); tone(d, t, { f: 90, f2: 60, dur: 0.07, vol: 0.05 * v }); }
+          else if (k === 'void') { tone(d, t, { f: 90 * p, f2: 55, dur: 0.14, vol: 0.09 * v }); nz(d, t, { ft: 'lowpass', f: 400, dur: 0.1, vol: 0.04 }); }
+          else if (k === 'dirt') { nz(d, t, { ft: 'lowpass', f: 1400 * p, f2: 500, dur: 0.07, vol: 0.1 * v, a: 0.003 }); tone(d, t, { f: 130 * p, f2: 80, dur: 0.05, vol: 0.05 * v }); }
+          else { nz(d, t, { ft: 'bandpass', f: 1400 * p, q: 0.6, dur: 0.07, vol: 0.09 * v, a: 0.005 }); nz(d, t + 0.015, { ft: 'highpass', f: 5000, dur: 0.04, vol: 0.025 * v }); }
+          return 0.2;
+        },
+        // ----- Vũ khí: vung -----
+        swing: (d, t, o) => {
+          const st = o.st;
+          if (st === 'twin') { [0, 0.065].forEach((off, i) => { nz(d, t + off, { ft: 'bandpass', f: 1500 + i * 400, f2: 4800, dur: 0.1, vol: 0.17, a: 0.01 }); tone(d, t + off, { type: 'triangle', f: 1800, f2: 3200, dur: 0.07, vol: 0.025 }); }); }
+          else if (st === 'hammer') { nz(d, t, { ft: 'lowpass', f: 400, f2: 1400, q: 0.8, dur: 0.3, vol: 0.32, a: 0.05 }); tone(d, t + 0.06, { f: 120, f2: 55, dur: 0.25, vol: 0.18, a: 0.05 }); }
+          else if (st === 'spear') { nz(d, t, { ft: 'highpass', f: 2200, f2: 5500, dur: 0.11, vol: 0.18, a: 0.008 }); tone(d, t, { type: 'sine', f: 1300, f2: 2600, dur: 0.09, vol: 0.05 }); }
+          else if (st === 'greatsword') { nz(d, t, { ft: 'bandpass', f: 300, f2: 2000, q: 0.8, dur: 0.32, vol: 0.32, a: 0.05 }); tone(d, t, { f: 190, f2: 85, dur: 0.28, vol: 0.14, a: 0.04 }); }
+          else if (st === 'scythe') { nz(d, t, { ft: 'bandpass', f: 1400, f2: 320, q: 1, dur: 0.32, vol: 0.24, a: 0.06 }); tone(d, t, { pts: [[0, 760], [0.3, 340]], dur: 0.32, vol: 0.07, a: 0.05, vib: [7, 14] }); }
+          else if (st === 'claw') { seq(3, 0.045, (i, o2) => nz(d, t + o2, { ft: 'highpass', f: 2800 + i * 400, dur: 0.07, vol: 0.14, a: 0.004 })); nz(d, t, { ft: 'bandpass', f: 600, f2: 1500, dur: 0.18, vol: 0.12, a: 0.02 }); }
+          else { nz(d, t, { ft: 'bandpass', f: 700, f2: 3200, dur: 0.17, vol: 0.24, a: 0.015 }); tone(d, t, { type: 'triangle', f: 500, f2: 1500, dur: 0.1, vol: 0.04 }); }
+          return 0.5;
+        },
+        hit: (d, t, o) => {
+          const st = o.st, h = st === 'hammer' ? 1.4 : 1;
+          nz(d, t, { ft: 'lowpass', f: 1800, f2: 300, dur: 0.09 * h, vol: 0.28 * h, a: 0.001 });
+          tone(d, t, { f: st === 'hammer' ? 100 : 170, f2: 50, dur: 0.13 * h, vol: 0.3 * h });
+          if (st === 'hammer') nz(d, t + 0.01, { ft: 'lowpass', f: 500, dur: 0.25, vol: 0.25 });
+          else if (st === 'scythe' || st === 'claw') nz(d, t, { ft: 'highpass', f: 3500, dur: 0.08, vol: 0.12, a: 0.001 });
+          else tone(d, t, { type: 'triangle', f: o.crit ? 3300 : 2300, f2: 1500, dur: 0.07, vol: 0.07 });
+          if (o.crit) { tone(d, t, { f: 1568, dur: 0.28, vol: 0.12 }); tone(d, t + 0.02, { f: 2349, dur: 0.25, vol: 0.08 }); nz(d, t, { ft: 'highpass', f: 6000, dur: 0.12, vol: 0.12, a: 0.001 }); }
+          return 0.45;
+        },
+        passive: (d, t, o) => {
+          const p = o.p;
+          if (p === 'chill') { [2400, 3100, 3900].forEach((f, i) => tone(d, t + i * 0.04, { f, dur: 0.22, vol: 0.06 })); nz(d, t, { ft: 'highpass', f: 6000, dur: 0.15, vol: 0.05 }); }
+          else if (p === 'burn') { nz(d, t, { ft: 'bandpass', f: 400, f2: 1600, dur: 0.35, vol: 0.2, a: 0.03 }); seq(5, 0.05, (i, o2) => nz(d, t + o2, { ft: 'highpass', f: 4000, dur: 0.025, vol: 0.07, a: 0.001 })); }
+          else if (p === 'lifesteal') { tone(d, t, { pts: [[0, 200], [0.3, 360]], dur: 0.35, vol: 0.1, vib: [12, 12], a: 0.05 }); tone(d, t + 0.1, { type: 'triangle', f: 700, f2: 1000, dur: 0.25, vol: 0.05 }); }
+          else if (p === 'stun') { tone(d, t, { type: 'triangle', f: 620, f2: 300, dur: 0.14, vol: 0.14 }); tone(d, t, { f: 1200, f2: 800, dur: 0.12, vol: 0.05 }); nz(d, t, { ft: 'highpass', f: 2500, dur: 0.05, vol: 0.12, a: 0.001 }); }
+          else if (p === 'lightning') { nz(d, t, { ft: 'highpass', f: 2500, dur: 0.05, vol: 0.28, a: 0.001 }); seq(6, 0.03, (i, o2) => nz(d, t + o2, { ft: 'bandpass', f: R(2000, 7000), q: 2, dur: 0.03, vol: R(0.08, 0.2), a: 0.001 })); tone(d, t, { type: 'sawtooth', pts: [[0, 300], [0.15, 2200]], dur: 0.18, vol: 0.05, lp: 4000 }); tone(d, t + 0.08, { f: 90, f2: 40, dur: 0.3, vol: 0.18 }); }
+          else if (p === 'wave') { tone(d, t, { type: 'sawtooth', pts: [[0, 400], [0.35, 1600]], dur: 0.38, vol: 0.07, lp: 3500, a: 0.02 }); [1568, 2093, 2637].forEach((f, i) => tone(d, t + i * 0.03, { f, dur: 0.4, vol: 0.05 })); nz(d, t, { ft: 'bandpass', f: 1000, f2: 5000, dur: 0.3, vol: 0.12 }); }
+          else if (p === 'shockwave') { tone(d, t, { f: 130, f2: 45, dur: 0.38, vol: 0.32 }); nz(d, t, { ft: 'lowpass', f: 1200, f2: 150, dur: 0.35, vol: 0.2 }); nz(d, t, { ft: 'bandpass', f: 500, f2: 2500, dur: 0.22, vol: 0.14 }); }
+          return 0.6;
+        },
+        skill: (d, t, o) => {
+          const k = o.k;
+          if (k === 's1') { [0, 0.045, 0.09, 0.135].forEach((off, i) => nz(d, t + off, { ft: 'bandpass', f: 600 + i * 150, f2: 3200, dur: 0.18, vol: 0.2, a: 0.01 })); tone(d, t, { type: 'triangle', f: 1400, f2: 2600, dur: 0.25, vol: 0.06 }); tone(d, t, { f: 110, f2: 55, dur: 0.2, vol: 0.2 }); return 0.5; }
+          if (k === 's2') { nz(d, t, { ft: 'bandpass', f: 300, f2: 6000, q: 0.7, dur: 0.22, vol: 0.24, a: 0.02 }); tone(d, t, { type: 'triangle', pts: [[0, 300], [0.18, 1400]], dur: 0.2, vol: 0.07 }); tone(d, t + 0.12, { f: 2400, f2: 1800, dur: 0.12, vol: 0.05 }); return 0.4; }
+          if (k === 's3') { [523, 659, 784, 1047, 1319].forEach((f, i) => tone(d, t + i * 0.07, { f, dur: 0.6, vol: 0.1 })); nz(d, t + 0.1, { ft: 'highpass', f: 6500, dur: 0.6, vol: 0.05, a: 0.1 }); tone(d, t, { type: 'triangle', f: 261, dur: 0.8, vol: 0.07, a: 0.08 }); return 1.2; }
+          // ult
+          tone(d, t, { type: 'sawtooth', pts: [[0, 320], [0.2, 520], [0.7, 160]], dur: 0.8, vol: 0.2, lp: 2400, ft: 'bandpass', q: 1.6, vib: [8, 22] });
+          tone(d, t, { f: 100, f2: 28, dur: 1.0, vol: 0.5 });
+          nz(d, t, { ft: 'lowpass', f: 3000, f2: 120, dur: 0.8, vol: 0.38, a: 0.005 });
+          tone(d, t + 0.1, { pts: [[0, 300], [0.6, 2400]], dur: 0.7, vol: 0.08, a: 0.1 });
+          [784, 988, 1175, 1568].forEach((f, i) => tone(d, t + 0.3 + i * 0.06, { type: 'triangle', f, dur: 1.0, vol: 0.07 }));
+          nz(d, t + 0.2, { ft: 'highpass', f: 5000, dur: 0.8, vol: 0.08, a: 0.1 });
+          return 1.6;
+        },
+        // ----- Quái & Boss -----
+        mob: (d, t, o) => { const v = VO[o.type] && VO[o.type][o.kind]; if (!v) return 0; v(d, t); return o.boss ? 3.5 : 1.5; },
+        tele: (d, t, o) => {
+          const k = o.k, s = o.boss ? 1 : 0.6;
+          if (k === 'ice') { tone(d, t, { f: 1800, f2: 3400, dur: 0.45, vol: 0.05 * s, a: 0.2 }); nz(d, t, { ft: 'highpass', f: 5000, dur: 0.45, vol: 0.04 * s, a: 0.25 }); }
+          else if (k === 'holy') { tone(d, t, { f: 520, f2: 1040, dur: 0.55, vol: 0.07 * s, a: 0.25 }); tone(d, t, { f: 784, f2: 1568, dur: 0.55, vol: 0.05 * s, a: 0.25 }); }
+          else if (k === 'void') { tone(d, t, { pts: [[0, 160], [0.5, 380]], dur: 0.55, vol: 0.09 * s, a: 0.25, vib: [9, 8] }); nz(d, t, { ft: 'bandpass', f: 300, f2: 1200, dur: 0.5, vol: 0.05 * s, a: 0.3 }); }
+          else if (k === 'fire' || k === 'hell') { nz(d, t, { ft: 'bandpass', f: 300, f2: 1400, dur: 0.5, vol: 0.12 * s, a: 0.3 }); tone(d, t, { type: 'sawtooth', f: 90, f2: 180, dur: 0.5, vol: 0.05 * s, lp: 600, a: 0.3 }); }
+          else if (k === 'poison') { bubbles(d, t, 4, 260, 0.06 * s, 0.35); }
+          else { tone(d, t, { f: 130, f2: 260, dur: 0.4, vol: 0.06 * s, a: 0.2 }); nz(d, t, { ft: 'bandpass', f: 400, f2: 900, dur: 0.35, vol: 0.06 * s, a: 0.2 }); }
+          return 0.7;
+        },
+        skillRelease: (d, t, o) => {
+          const id = o.id, k = SKT[id] || 'wild';
+          if (id === 'spit') shot(d, t, 'poison', 1);
+          else if (id === 'bomb') { tone(d, t, { f: 150, f2: 70, dur: 0.2, vol: 0.2 }); nz(d, t, { ft: 'bandpass', f: 400, f2: 2000, dur: 0.3, vol: 0.14 }); }
+          else if (id === 'leap') { nz(d, t, { ft: 'bandpass', f: 300, f2: 1600, dur: 0.3, vol: 0.18, a: 0.03 }); const v = VO[o.type] && VO[o.type].charge; if (v) v(d, t); }
+          else if (id === 'howl' || id === 'roar') { const v = VO[o.type] && (VO[o.type][id] || VO[o.type].roar); if (v) v(d, t); if (id === 'roar') nova(d, t + 0.1, 'wild'); }
+          else if (id === 'stomp') nova(d, t, 'wild');
+          else if (id === 'embers') shot(d, t, 'fire', 5);
+          else if (id === 'holyfan') shot(d, t, 'holy', 7);
+          else if (id === 'smite') { tone(d, t, { f: 880, f2: 440, dur: 1.0, vol: 0.1 }); tone(d, t, { f: 1318, dur: 0.9, vol: 0.06 }); tone(d, t, { f: 220, f2: 110, dur: 0.6, vol: 0.2 }); nz(d, t, { ft: 'highpass', f: 4000, dur: 0.5, vol: 0.08 }); }
+          else if (id === 'icenova') nova(d, t, 'ice');
+          else if (id === 'icefan') shot(d, t, 'ice', 5);
+          else if (id === 'blink') { tone(d, t, { pts: [[0, 1000], [0.15, 120]], dur: 0.2, vol: 0.15 }); nz(d, t, { ft: 'bandpass', f: 3000, f2: 300, dur: 0.2, vol: 0.14 }); tone(d, t + 0.2, { pts: [[0, 150], [0.15, 1100]], dur: 0.18, vol: 0.12 }); }
+          else if (id === 'voidbolt') shot(d, t, 'void', 1);
+          else if (id === 'voidfan') shot(d, t, 'void', 4);
+          else if (id === 'voidrain') { tone(d, t, { f: 60, f2: 140, dur: 0.9, vol: 0.2, a: 0.1, dist: 6 }); tone(d, t, { type: 'sawtooth', pts: [[0, 200], [0.8, 700]], dur: 0.9, vol: 0.05, lp: 1500, a: 0.2, vib: [7, 20] }); nz(d, t, { ft: 'bandpass', f: 300, f2: 2400, dur: 0.8, vol: 0.1, a: 0.2 }); }
+          else if (id === 'voidnova') nova(d, t, 'void');
+          else if (id === 'summon') { [110, 165, 220].forEach((f, i) => tone(d, t + i * 0.05, { type: 'sawtooth', f, f2: f * 1.5, dur: 0.9, vol: 0.09, lp: 700, a: 0.1, vib: [6, f * 0.02] })); tone(d, t, { pts: [[0, 200], [0.7, 1400]], dur: 0.8, vol: 0.06, a: 0.2 }); nz(d, t, { ft: 'bandpass', f: 300, f2: 3000, dur: 0.7, vol: 0.1, a: 0.2 }); }
+          else if (id === 'fireball') shot(d, t, 'hell', 1);
+          else if (id === 'hellfan') shot(d, t, 'hell', 7);
+          else if (id === 'sigil') { [196, 233, 277].forEach((f, i) => tone(d, t + i * 0.05, { type: 'triangle', f, dur: 1.2, vol: 0.09 })); tone(d, t, { f: 55, f2: 40, dur: 1.0, vol: 0.28, dist: 10 }); nz(d, t, { ft: 'bandpass', f: 500, f2: 2000, dur: 0.7, vol: 0.12, a: 0.1 }); }
+          else if (id === 'hellnova') nova(d, t, 'hell');
+          else shot(d, t, k, 1);
+          return 2.2;
+        },
+        cast: (d, t, o) => { const v = VO[o.type] && (VO[o.type].roar || VO[o.type].aggro); if (v) v(d, t); const k = o.type === 'seraph' ? 'holy' : 'fire'; tone(d, t, { pts: [[0, 120], [0.8, 480]], dur: 0.9, vol: 0.1, a: 0.3 }); nz(d, t, { ft: 'bandpass', f: 400, f2: k === 'holy' ? 4000 : 1600, dur: 0.9, vol: 0.1, a: 0.4 }); return 2.6; },
+        meteorFall: (d, t, o) => { whistle(d, t, Math.min(o.dur || 1, 1.6), o.k); return (o.dur || 1) + 0.2; },
+        boom: (d, t, o) => { boomK(d, t, o.k, o.big ? 1.3 : 1); return 1.4; },
+        inhale: (d, t) => { nz(d, t, { ft: 'bandpass', f: 200, f2: 1300, q: 0.9, dur: 0.75, vol: 0.2, a: 0.5 }); tone(d, t, { pts: [[0, 70], [0.7, 150]], dur: 0.75, vol: 0.2, a: 0.4 }); return 0.9; },
+        breath: (d, t) => { nz(d, t, { ft: 'bandpass', f: 350, f2: 1800, q: 0.7, dur: 1.2, vol: 0.34, a: 0.06, sus: 0.8, am: [16, 0.5] }); nz(d, t, { ft: 'lowpass', f: 500, dur: 1.25, vol: 0.3, a: 0.05, sus: 0.8, brown: true }); tone(d, t, { f: 52, f2: 40, dur: 1.2, vol: 0.25, a: 0.08, sus: 0.8, dist: 6 }); seq(14, 0.075, (i, o) => nz(d, t + 0.1 + o, { ft: 'highpass', f: 3500, dur: 0.03, vol: 0.05, a: 0.001 })); return 1.5; },
+        rush: (d, t, o) => { nz(d, t, { ft: 'bandpass', f: 200, f2: 1200, dur: 0.5, vol: 0.18, a: 0.08 }); const v = VO[o.type] && VO[o.type].charge; if (v) v(d, t); return 1; },
+        slamWind: (d, t) => { tone(d, t, { pts: [[0, 80], [0.9, 160]], dur: 1.0, vol: 0.14, a: 0.5 }); nz(d, t, { ft: 'lowpass', f: 300, f2: 900, dur: 0.9, vol: 0.12, a: 0.5, brown: true }); return 1.1; },
+        slam: (d, t) => { tone(d, t, { f: 110, f2: 28, dur: 0.6, vol: 0.55 }); nz(d, t, { ft: 'lowpass', f: 2200, f2: 90, dur: 0.55, vol: 0.4, a: 0.002 }); nz(d, t + 0.03, { ft: 'highpass', f: 2500, dur: 0.3, vol: 0.08 }); seq(5, 0.06, (i, o) => nz(d, t + 0.15 + o, { ft: 'bandpass', f: R(300, 1200), dur: 0.05, vol: 0.06, a: 0.002 })); return 1; },
+        bossStep: (d, t, o) => { const big = o.type === 'dragon' || o.type === 'satan' || o.type === 'cerberus' ? 1.2 : 1; tone(d, t, { f: 80, f2: 38, dur: 0.2 * big, vol: 0.38 }); nz(d, t, { ft: 'lowpass', f: 450, dur: 0.14, vol: 0.2 }); return 0.4; },
+        eprojHit: (d, t, o) => { const k = COLK[o.col] || 'wild'; if (k === 'ice') shatter(d, t, 0.18); else if (k === 'holy') { tone(d, t, { f: 1760, dur: 0.3, vol: 0.08 }); nz(d, t, { ft: 'highpass', f: 4000, dur: 0.1, vol: 0.1 }); } else if (k === 'void') { tone(d, t, { f: 300, f2: 80, dur: 0.2, vol: 0.2 }); nz(d, t, { ft: 'bandpass', f: 900, f2: 200, dur: 0.15, vol: 0.1 }); } else if (k === 'poison') { nz(d, t, { ft: 'lowpass', f: 1800, f2: 300, dur: 0.14, vol: 0.18 }); bubbles(d, t, 3, 300, 0.06, 0.1); } else { nz(d, t, { ft: 'lowpass', f: 3000, f2: 200, dur: 0.18, vol: 0.2 }); nz(d, t, { ft: 'highpass', f: 3500, dur: 0.12, vol: 0.06 }); } return 0.5; },
+        crackle: (d, t) => { seq(3, 0.04, (i, o) => nz(d, t + o * R(0.6, 1.5), { ft: 'highpass', f: R(2500, 5500), dur: 0.02, vol: R(0.03, 0.08), a: 0.001 })); return 0.3; },
+        // ----- Âm thanh môi trường (sự kiện ngẫu nhiên) -----
+        bird: (d, t) => { const f = R(2400, 4200), n = Math.floor(R(2, 5)); seq(n, R(0.09, 0.14), (i, o) => tone(d, t + o, { pts: [[0, f * R(0.9, 1.1)], [0.05, f * R(1.15, 1.5)], [0.09, f * R(0.8, 1)]], dur: 0.09, vol: 0.05, a: 0.005 })); return 1; },
+        cricket: (d, t) => { seq(10, 0.05, (i, o) => tone(d, t + o, { f: 4300, dur: 0.035, vol: 0.022, a: 0.004 })); return 0.7; },
+        owl: (d, t) => { tone(d, t, { pts: [[0, 430], [0.3, 360]], dur: 0.38, vol: 0.09, a: 0.06, lp: 900 }); tone(d, t + 0.5, { pts: [[0, 410], [0.4, 330]], dur: 0.5, vol: 0.08, a: 0.06, lp: 900 }); return 1.2; },
+        hawk: (d, t) => { tone(d, t, { pts: [[0, 2200], [0.25, 1700], [0.55, 2300]], dur: 0.6, vol: 0.05, a: 0.04, vib: [30, 60] }); return 0.8; },
+        frog: (d, t) => { const f = R(120, 190); seq(Math.floor(R(2, 4)), 0.14, (i, o) => tone(d, t + o, { type: 'square', pts: [[0, f], [0.06, f * 2.1], [0.12, f * 1.4]], dur: 0.12, vol: 0.05, lp: 900, am: [38, 0.8], q: 2 })); return 0.8; },
+        pop: (d, t) => { tone(d, t, { pts: [[0, R(250, 380)], [0.07, R(600, 900)]], dur: 0.09, vol: 0.06, a: 0.003 }); return 0.2; },
+        drip: (d, t) => { const f = R(1000, 1800); tone(d, t, { pts: [[0, f], [0.05, f * 0.8]], dur: 0.1, vol: 0.06, a: 0.002 }); tone(d, t + 0.12, { f: f * 0.9, dur: 0.1, vol: 0.025 }); tone(d, t + 0.25, { f: f * 0.85, dur: 0.12, vol: 0.012 }); return 0.5; },
+        bat: (d, t) => { nz(d, t, { ft: 'bandpass', f: 3000, q: 3, dur: 0.35, vol: 0.05, a: 0.05, am: [28, 1] }); return 0.5; },
+        creak: (d, t) => { tone(d, t, { type: 'sawtooth', pts: [[0, 180], [0.4, 150]], dur: 0.5, vol: 0.05, lp: 500, am: [9, 0.9], q: 3 }); return 0.7; },
+        rockfall: (d, t) => { seq(7, 0.06, (i, o) => { nz(d, t + o, { ft: 'bandpass', f: R(300, 1500), dur: 0.06, vol: 0.08, a: 0.002 }); tone(d, t + o, { f: R(100, 220), f2: 60, dur: 0.06, vol: 0.05 }); }); return 0.7; },
+        rumbleFar: (d, t) => { tone(d, t, { f: 48, f2: 34, dur: 1.5, vol: 0.14, a: 0.4 }); nz(d, t, { ft: 'lowpass', f: 250, dur: 1.5, vol: 0.14, a: 0.5, brown: true }); return 1.7; },
+        lavaPop: (d, t) => { tone(d, t, { pts: [[0, 90], [0.12, 220]], dur: 0.2, vol: 0.12, a: 0.005 }); nz(d, t, { ft: 'lowpass', f: 800, f2: 200, dur: 0.18, vol: 0.1 }); return 0.4; },
+        chime: (d, t) => { const f = pick([523, 587, 659, 784, 880, 1046, 1175]); tone(d, t, { f, dur: 1.6, vol: 0.06, a: 0.003 }); tone(d, t, { f: f * 2.01, dur: 1.0, vol: 0.025 }); tone(d, t, { type: 'triangle', f: f * 3, dur: 0.5, vol: 0.012 }); return 1.8; },
+        whisper: (d, t) => { nz(d, t, { ft: 'bandpass', f: R(1400, 2400), q: 6, dur: 0.9, vol: 0.05, a: 0.3, am: [R(4, 7), 0.9] }); return 1.1; },
+        iceCrack: (d, t) => { nz(d, t, { ft: 'highpass', f: 4000, dur: 0.04, vol: 0.12, a: 0.001 }); tone(d, t, { pts: [[0, 3000], [0.12, 900]], dur: 0.14, vol: 0.05 }); tone(d, t + 0.05, { f: R(1800, 2600), f2: 900, dur: 0.1, vol: 0.03 }); return 0.4; },
+        tinkle: (d, t) => { seq(3, 0.07, (i, o) => tone(d, t + o, { f: R(2600, 4200), dur: 0.25, vol: 0.03 })); return 0.6; },
+        voidPulse: (d, t) => { tone(d, t, { pts: [[0, 40], [0.9, 62], [1.8, 36]], dur: 1.9, vol: 0.2, a: 0.8, sus: 0.5 }); nz(d, t, { ft: 'lowpass', f: 200, dur: 1.9, vol: 0.12, a: 0.8, sus: 0.5, brown: true }); return 2.1; },
+        voidBlip: (d, t) => { tone(d, t, { type: 'square', pts: [[0, R(700, 1400)], [0.05, R(200, 500)]], dur: 0.07, vol: 0.025, lp: 1800 }); return 0.2; },
+        distantScream: (d, t) => { tone(d, t, { type: 'sawtooth', pts: [[0, 700], [0.4, 1300], [1.2, 420]], dur: 1.3, vol: 0.05, lp: 1500, ft: 'bandpass', q: 3, vib: [9, 30], a: 0.1 }); return 1.5; },
+        thunder: (d, t) => { nz(d, t, { ft: 'lowpass', f: 600, f2: 100, dur: 2.4, vol: 0.34, a: 0.15, brown: true }); nz(d, t, { ft: 'bandpass', f: 400, f2: 80, dur: 1.8, vol: 0.2, a: 0.05 }); tone(d, t + 0.1, { f: 60, f2: 30, dur: 1.8, vol: 0.2, a: 0.1 }); return 2.6; },
+        bellToll: (d, t) => { [196, 392 * 1.003, 590, 784 * 1.01].forEach((f, i) => tone(d, t, { f, dur: 3 - i * 0.5, vol: 0.09 / (i + 1) * 1.6, a: 0.003 })); return 3.2; },
+        gust: (d, t) => { nz(d, t, { ft: 'bandpass', f: 300, f2: 1100, q: 0.7, dur: 2.0, vol: 0.1, a: 0.8, sus: 0.4 }); return 2.2; },
+        howlFar: (d, t) => { howl(d, t, 260, 2.4, 0.07); return 2.6; },
+        boarFar: (d, t) => { VO.boar.idle(d, t); return 0.6; }
+      };
+
+      /* ---------- Cân bằng âm lượng (bảng LV được hiệu chuẩn tự động) ---------- */
+      const LV = {"mob:slime:idle":2.07,"mob:slime:aggro":6.351,"mob:slime:windup":6.911,"mob:slime:attack":4.792,"mob:slime:hurt":5.092,"mob:slime:die":4.1,"mob:slime:roar":5.72,"mob:slime:howl":6.494,"mob:slime:windup2":9.856,"mob:slime:charge":11.499,"mob:tslime:idle":1.702,"mob:tslime:aggro":4.522,"mob:tslime:windup":2.799,"mob:tslime:attack":4.855,"mob:tslime:hurt":5.55,"mob:tslime:die":3.314,"mob:tslime:roar":3.337,"mob:tslime:howl":4.323,"mob:tslime:windup2":2.392,"mob:tslime:charge":3.779,"mob:fslime:idle":2.014,"mob:fslime:aggro":4.45,"mob:fslime:windup":4.641,"mob:fslime:attack":5.296,"mob:fslime:hurt":4.504,"mob:fslime:die":1.744,"mob:fslime:roar":4.757,"mob:fslime:howl":4.45,"mob:fslime:windup2":4.556,"mob:fslime:charge":4.934,"mob:wolf:idle":1.612,"mob:wolf:aggro":1.571,"mob:wolf:windup":2.264,"mob:wolf:attack":4.314,"mob:wolf:hurt":12.435,"mob:wolf:die":12.764,"mob:wolf:howl":1.443,"mob:wolf:roar":1.564,"mob:wolf:windup2":2.483,"mob:wolf:charge":2.888,"mob:frostwolf:idle":1.527,"mob:frostwolf:aggro":1.713,"mob:frostwolf:windup":2.428,"mob:frostwolf:attack":4.356,"mob:frostwolf:hurt":13.561,"mob:frostwolf:die":3.836,"mob:frostwolf:howl":1.524,"mob:frostwolf:roar":1.667,"mob:frostwolf:windup2":2.657,"mob:frostwolf:charge":3.105,"mob:hellhound:idle":1.318,"mob:hellhound:aggro":1.4,"mob:hellhound:windup":2.088,"mob:hellhound:attack":2.852,"mob:hellhound:hurt":28.637,"mob:hellhound:die":8.26,"mob:hellhound:howl":1.456,"mob:hellhound:roar":1.393,"mob:hellhound:windup2":2.238,"mob:hellhound:charge":2.669,"mob:boar:idle":4.235,"mob:boar:aggro":11.329,"mob:boar:windup":5.445,"mob:boar:attack":4.013,"mob:boar:hurt":14.318,"mob:boar:die":12.154,"mob:boar:charge":1.975,"mob:boar:roar":10.854,"mob:boar:howl":11.085,"mob:boar:windup2":5.453,"mob:shade:idle":20.01,"mob:shade:aggro":1.752,"mob:shade:windup":2.565,"mob:shade:attack":7.862,"mob:shade:hurt":8.628,"mob:shade:die":4.401,"mob:shade:roar":1.645,"mob:shade:howl":1.702,"mob:shade:windup2":2.798,"mob:shade:charge":3.264,"mob:imp:idle":2.55,"mob:imp:aggro":3.368,"mob:imp:windup":11.022,"mob:imp:attack":4.638,"mob:imp:hurt":19.826,"mob:imp:die":3.9,"mob:imp:roar":3.368,"mob:imp:howl":3.368,"mob:imp:windup2":12.024,"mob:imp:charge":14.028,"mob:demonbrute:idle":1.111,"mob:demonbrute:aggro":1.804,"mob:demonbrute:windup":1.624,"mob:demonbrute:attack":2.902,"mob:demonbrute:hurt":1.618,"mob:demonbrute:die":1.199,"mob:demonbrute:charge":1.584,"mob:demonbrute:roar":1.417,"mob:demonbrute:howl":1.25,"mob:demonbrute:windup2":1.77,"mob:bear:idle":1.339,"mob:bear:aggro":1.399,"mob:bear:windup":2.452,"mob:bear:attack":1.809,"mob:bear:windup2":1.842,"mob:bear:charge":1.703,"mob:bear:hurt":1.501,"mob:bear:roar":1.157,"mob:bear:die":1.215,"mob:bear:howl":1.047,"mob:dragon:idle":4.389,"mob:dragon:aggro":1.548,"mob:dragon:windup":2.224,"mob:dragon:attack":2.06,"mob:dragon:hurt":2.271,"mob:dragon:roar":1.379,"mob:dragon:die":1.277,"mob:dragon:howl":1.418,"mob:dragon:windup2":2.706,"mob:dragon:charge":3.051,"mob:seraph:idle":1.597,"mob:seraph:aggro":1.73,"mob:seraph:windup":1.868,"mob:seraph:attack":9.352,"mob:seraph:hurt":8.606,"mob:seraph:roar":1.532,"mob:seraph:die":1.499,"mob:seraph:howl":1.43,"mob:seraph:windup2":2.212,"mob:seraph:charge":2.703,"mob:fenrir:idle":1.855,"mob:fenrir:aggro":1.653,"mob:fenrir:howl":1.802,"mob:fenrir:windup":2.206,"mob:fenrir:attack":3.074,"mob:fenrir:windup2":2.701,"mob:fenrir:charge":2.508,"mob:fenrir:hurt":14.564,"mob:fenrir:die":1.105,"mob:cerberus:idle":2.19,"mob:cerberus:aggro":1.67,"mob:cerberus:windup":2.978,"mob:cerberus:attack":2.256,"mob:cerberus:windup2":2.529,"mob:cerberus:charge":2.456,"mob:cerberus:hurt":9.079,"mob:cerberus:die":1.437,"mob:cerberus:howl":1.649,"mob:satan:idle":1.235,"mob:satan:aggro":1.575,"mob:satan:windup":3.122,"mob:satan:attack":1.586,"mob:satan:windup2":1.457,"mob:satan:charge":2.229,"mob:satan:hurt":3.356,"mob:satan:roar":1.616,"mob:satan:die":1.047,"mob:satan:howl":1.526,"sr:spit":7.57,"sr:bomb":6.36,"sr:leap":1.126,"sr:howl":0.58,"sr:stomp":2.013,"sr:roar":0.385,"sr:embers":3.64,"sr:holyfan":1.847,"sr:smite":2.313,"sr:icenova":1.741,"sr:icefan":1.992,"sr:blink":3.191,"sr:voidbolt":6.196,"sr:voidfan":1.813,"sr:voidrain":4.108,"sr:voidnova":1.847,"sr:summon":1.919,"sr:fireball":9.027,"sr:hellfan":3.464,"sr:sigil":2.176,"sr:hellnova":1.506,"swing:sword":8.38,"hit:sword":3.317,"hit:swordc":3.143,"swing:twin":4.65,"hit:twin":3.454,"hit:twinc":3.057,"swing:hammer":1.842,"hit:hammer":3.126,"hit:hammerc":2.726,"swing:spear":4.422,"hit:spear":3.444,"hit:spearc":3.041,"swing:greatsword":2.645,"hit:greatsword":3.562,"hit:greatswordc":2.867,"swing:scythe":2.591,"hit:scythe":3.462,"hit:scythec":3.51,"swing:claw":2.196,"hit:claw":3.178,"hit:clawc":3.513,"ps:chill":5.116,"ps:burn":3.812,"ps:lifesteal":5.296,"ps:stun":6.08,"ps:lightning":1.777,"ps:wave":4.079,"ps:shockwave":2.767,"sk:s1":4.901,"sk:s2":8.46,"sk:s3":1.876,"sk:ult":2.456,"step:grass":6.688,"step:stone":4.706,"step:swamp":3.603,"step:snow":6.772,"step:ash":5.462,"step:void":4.38,"step:dirt":6.05,"tele:ice":2.516,"tele:holy":1.868,"tele:void":2.222,"tele:fire":2.696,"tele:hell":2.583,"tele:poison":3.052,"tele:wild":2.954,"dr:hp":1.219,"dr:mp":1.769,"ep:poison":4.251,"ep:fire":5.124,"ep:holy":4.615,"ep:ice":3.896,"ep:void":3.84,"ep:hell":5.117,"ep:wild":4.737,"meteorFall:fire":2.541,"boom:fire":1.864,"meteorFall:holy":2.282,"boom:holy":1.423,"meteorFall:void":3.018,"boom:void":1.9,"cast:dragon":1.08,"cast:seraph":1.123,"rush:wolf":1.987,"bossStep:wolf":0.1,"rush:boar":1.4,"bossStep:boar":0.1,"rush:bear":0.581,"bossStep:bear":2.861,"rush:fenrir":0.977,"bossStep:fenrir":2.881,"rush:cerberus":0.983,"bossStep:cerberus":3.084,"rush:satan":0.95,"bossStep:satan":2.899,"rush:demonbrute":1.169,"bossStep:demonbrute":0.1,"rush:hellhound":1.817,"bossStep:hellhound":0.1,"ui":8.452,"uiOpen":4.25,"uiClose":6.276,"deny":1.979,"coin":1.796,"pickup":3.864,"pickupRare":1.594,"levelup":1.671,"questAccept":2.38,"questDone":2.04,"anvil":0.762,"equipWeapon":3.64,"equipArmor":5.803,"harvest":4.665,"water":1.715,"moo":1.41,"baa":5.58,"cluck":1.79,"portalCharge":2.379,"teleport":1.517,"hurt":5.135,"playerDie":1.741,"heartbeat":1.264,"dodge":10.611,"combo":3.825,"inhale":1.229,"breath":1.342,"slamWind":1.155,"slam":2.031,"crackle":2.198,"bird":2.812,"cricket":3.669,"owl":2.036,"hawk":3.648,"frog":2.207,"pop":3.365,"drip":5.217,"bat":4.393,"creak":4.225,"rockfall":2.277,"rumbleFar":1.615,"lavaPop":3.221,"chime":2.931,"whisper":4.103,"iceCrack":3.153,"tinkle":2.369,"voidPulse":0.975,"voidBlip":6.147,"distantScream":4.433,"thunder":1.586,"bellToll":1.4,"gust":2.591,"howlFar":1.539,"boarFar":4.235};
+      function lkey(name, o) {
+        switch (name) {
+          case 'mob': return 'mob:' + o.type + ':' + o.kind;
+          case 'skillRelease': return 'sr:' + o.id;
+          case 'swing': return 'swing:' + o.st;
+          case 'hit': return 'hit:' + o.st + (o.crit ? 'c' : '');
+          case 'passive': return 'ps:' + o.p;
+          case 'skill': return 'sk:' + o.k;
+          case 'step': return 'step:' + o.s;
+          case 'tele': return 'tele:' + o.k;
+          case 'drink': return 'dr:' + o.k;
+          case 'eprojHit': return 'ep:' + (COLK[o.col] || 'wild');
+          case 'meteorFall': case 'boom': return name + ':' + (o.k || 'fire');
+          case 'cast': case 'rush': case 'bossStep': return name + ':' + o.type;
+          default: return name;
+        }
+      }
+      /* ---------- Phát âm ---------- */
+      function play(name, x, y, o) {
+        if (muted || !ac) return;
+        const fn = LIB[name]; if (!fn) return;
+        o = o || {};
+        const now = ac.currentTime;
+        const key = name + (o.type ? ':' + o.type : '') + (o.kind ? ':' + o.kind : '') + (o.k ? ':' + o.k : '') + (o.id ? ':' + o.id : '');
+        const gap = o.gap != null ? o.gap : (GAP[name] != null ? GAP[name] : 0.03);
+        if (gap > 0 && now - (lastT[key] || -9) < gap) return;
+        if (!raw && active > 40) return;
+        let g = 1, pan = 0;
+        if (x != null && typeof player !== 'undefined') {
+          const dist = Math.hypot(x - player.x, y - player.y);
+          if (dist > 1500) return;
+          g = Math.pow(1 - dist / 1500, 1.4);
+          if (g < 0.02) return;
+          pan = Math.max(-1, Math.min(1, (x - player.x) / 650)) * 0.85;
+        }
+        lastT[key] = now;
+        const dest = ac.createGain();
+        dest.gain.value = g * (o.vol != null ? o.vol : 1) * (raw ? 1 : (LV[lkey(name, o)] || 1));
+        if (pan && ac.createStereoPanner) { const p = ac.createStereoPanner(); p.pan.value = pan; dest.connect(p); p.connect(sfxBus); } else dest.connect(sfxBus);
+        let dur = 1;
+        try { dur = fn(dest, now + 0.002, o) || 1; } catch (e) { dur = 0.1; if (!play._err) { play._err = 1; console.warn('SFX lỗi:', name, e); } }
+        active++;
+        setTimeout(() => { active--; try { dest.disconnect(); } catch (e) { /* bỏ qua */ } }, (dur + 0.4) * 1000);
+      }
+      const GAP = { hit: 0.04, mob: 0.05, swing: 0.08, step: 0.1, crackle: 0.05, ui: 0.03, coin: 0.08, pickup: 0.05, combo: 0.1, boom: 0.04, meteorFall: 0.03, eprojHit: 0.05, bird: 0.5, drip: 0.2, passive: 0.06, heartbeat: 0.4 };
+
+      /* ---------- Âm nền theo khu vực ---------- */
+      // w: gió, r: ầm ầm, h: xì/ lạo xạo cao, dr: drone, pd: pad; evs: [tên, tần suất/giây, điều kiện ('day'|'night'|null)]
+      const ZP = {
+        village: { w: 0.07, wf: 450, r: 0, h: 0, dr: 0, pd: 0, evs: [['bird', 0.3, 'day'], ['cricket', 0.35, 'night'], ['bellToll', 0.01, null]] },
+        meadow: { w: 0.1, wf: 600, r: 0, h: 0, dr: 0, pd: 0, evs: [['bird', 0.4, 'day'], ['cricket', 0.5, 'night'], ['hawk', 0.02, 'day']] },
+        forest: { w: 0.15, wf: 380, r: 0, h: 0.012, dr: 0, pd: 0, evs: [['bird', 0.3, 'day'], ['owl', 0.1, 'night'], ['howlFar', 0.025, 'night'], ['creak', 0.05, null], ['cricket', 0.4, 'night']] },
+        field: { w: 0.12, wf: 550, r: 0, h: 0, dr: 0, pd: 0, evs: [['bird', 0.3, 'day'], ['cricket', 0.45, 'night'], ['boarFar', 0.03, null]] },
+        rocky: { w: 0.2, wf: 300, r: 0.02, h: 0, dr: 0, pd: 0, evs: [['rockfall', 0.04, null], ['hawk', 0.04, 'day'], ['howlFar', 0.025, 'night']] },
+        swamp: { w: 0.07, wf: 300, r: 0.03, h: 0.014, dr: 0, pd: 0, evs: [['frog', 0.5, null], ['pop', 0.45, null], ['cricket', 0.45, 'night'], ['bird', 0.05, 'day']] },
+        cave: { w: 0.05, wf: 250, r: 0.07, h: 0, dr: 0.035, pd: 0, f0: 55, evs: [['drip', 0.45, null], ['bat', 0.05, null], ['rockfall', 0.025, null], ['rumbleFar', 0.02, null]] },
+        volcano: { w: 0.1, wf: 250, r: 0.2, h: 0.006, dr: 0.05, pd: 0, f0: 46, evs: [['lavaPop', 0.45, null], ['crackle', 1.2, null], ['rumbleFar', 0.07, null]] },
+        farm: { w: 0.07, wf: 500, r: 0, h: 0, dr: 0, pd: 0, evs: [['bird', 0.3, 'day'], ['cricket', 0.4, 'night'], ['moo', 0.05, 'day'], ['baa', 0.05, 'day'], ['cluck', 0.14, 'day']] },
+        sanctum: { w: 0.03, wf: 900, r: 0, h: 0, dr: 0, pd: 0.05, pdf: [146.8, 220, 293.7, 369.99], evs: [['chime', 0.22, null], ['whisper', 0.04, null], ['tinkle', 0.08, null]] },
+        frost: { w: 0.26, wf: 700, r: 0.02, h: 0.01, dr: 0, pd: 0.012, pdf: [220, 329.6, 440], evs: [['iceCrack', 0.12, null], ['howlFar', 0.04, null], ['tinkle', 0.1, null], ['gust', 0.06, null]] },
+        void: { w: 0.04, wf: 350, r: 0.08, h: 0, dr: 0.07, pd: 0.045, pdf: [82.4, 87.3, 123.5, 130.8], f0: 41, evs: [['whisper', 0.14, null], ['voidPulse', 0.06, null], ['voidBlip', 0.12, null], ['distantScream', 0.02, null]] },
+        deadland: { w: 0.15, wf: 250, r: 0.15, h: 0.01, dr: 0.07, pd: 0.02, pdf: [65.4, 69.3, 98], f0: 36, evs: [['thunder', 0.035, null], ['crackle', 0.9, null], ['distantScream', 0.04, null], ['gust', 0.08, null], ['bellToll', 0.012, null], ['lavaPop', 0.1, null]] }
+      };
+      function lfo(param, rate, depth, base) { const l = ac.createOscillator(), g = ac.createGain(); l.frequency.value = rate; g.gain.value = depth; l.connect(g); g.connect(param); l.start(); return l; }
+      function buildAmb() {
+        if (A.ready || !ac) return;
+        const bed = (buf, type, f, q) => { const s = ac.createBufferSource(); s.buffer = buf; s.loop = true; const fl = ac.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; const g = ac.createGain(); g.gain.value = 0; s.connect(fl); fl.connect(g); g.connect(ambBus); s.start(0, Math.random() * 1.5); return { fl, g }; };
+        A.w = bed(noiseBuf, 'bandpass', 500, 0.5);
+        lfo(A.w.fl.frequency, 0.09, 140); lfo(A.w.fl.frequency, 0.23, 70);
+        A.r = bed(brownBuf, 'lowpass', 170, 0.7);
+        A.h = bed(noiseBuf, 'highpass', 5200, 0.6);
+        // drone
+        const o1 = ac.createOscillator(), o2 = ac.createOscillator(), dl = ac.createBiquadFilter(), dg = ac.createGain();
+        o1.type = 'sawtooth'; o2.type = 'sawtooth'; o1.frequency.value = 50; o2.frequency.value = 50.6; dl.type = 'lowpass'; dl.frequency.value = 180; dg.gain.value = 0;
+        o1.connect(dl); o2.connect(dl); dl.connect(dg); dg.connect(ambBus); o1.start(); o2.start(); lfo(dl.frequency, 0.07, 50);
+        A.dr = { o1, o2, g: dg };
+        // pad (hợp âm chậm)
+        const pg = ac.createGain(); pg.gain.value = 0; pg.connect(ambBus);
+        A.pd = { g: pg, os: [] };
+        for (let i = 0; i < 4; i++) { const o = ac.createOscillator(), og = ac.createGain(); o.type = i % 2 ? 'triangle' : 'sine'; o.frequency.value = 110 * (i + 1); og.gain.value = 0.25; o.connect(og); og.connect(pg); lfo(og.gain, 0.05 + i * 0.03, 0.18); o.start(); A.pd.os.push(o); }
+        // căng thẳng khi đánh boss
+        const b1 = ac.createOscillator(), b2 = ac.createOscillator(), bl = ac.createBiquadFilter(), bg = ac.createGain(), bm = ac.createGain();
+        b1.type = 'sawtooth'; b2.type = 'square'; b1.frequency.value = 55; b2.frequency.value = 82.4; bl.type = 'lowpass'; bl.frequency.value = 260; bg.gain.value = 0; bm.gain.value = 0.7;
+        b1.connect(bl); b2.connect(bl); bl.connect(bm); bm.connect(bg); bg.connect(ambBus); b1.start(); b2.start(); lfo(bm.gain, 1.6, 0.3); lfo(bl.frequency, 0.4, 90);
+        A.boss = { b1, b2, g: bg };
+        A.ready = true;
+      }
+      function applyZone(id) {
+        const p = ZP[id]; if (!p || !ac) return;
+        buildAmb();
+        const t = ac.currentTime, tc = 1.2;
+        A.w.g.gain.setTargetAtTime(p.w, t, tc); A.w.fl.frequency.setTargetAtTime(p.wf, t, tc);
+        A.r.g.gain.setTargetAtTime(p.r, t, tc);
+        A.h.g.gain.setTargetAtTime(p.h, t, tc);
+        A.dr.g.gain.setTargetAtTime(p.dr, t, tc);
+        if (p.f0) { A.dr.o1.frequency.setTargetAtTime(p.f0, t, 0.8); A.dr.o2.frequency.setTargetAtTime(p.f0 * 1.012, t, 0.8); }
+        A.pd.g.gain.setTargetAtTime(p.pd, t, tc * 1.5);
+        if (p.pdf) A.pd.os.forEach((o, i) => o.frequency.setTargetAtTime(p.pdf[i % p.pdf.length] * (i > 3 ? 2 : 1), t, 1));
+        zoneCur = id;
+        if (!muted && (id === 'cave' || id === 'volcano' || id === 'sanctum' || id === 'frost' || id === 'void' || id === 'deadland')) play('rumbleFar', undefined, undefined, { vol: 0.5, gap: 5 });
+      }
+      const BOSS_ROOT = { bear: 49, dragon: 46.2, seraph: 65.4, fenrir: 51.9, cerberus: 41.2, satan: 36.7 };
+      function update(dt) {
+        if (!ac || muted || typeof player === 'undefined') return;
+        if (zoneWant && zoneWant !== zoneCur && ac.state === 'running') applyZone(zoneWant);
+        if (!A.ready) return;
+        const night = typeof DN !== 'undefined' ? 1 - DN.daylight : 0;
+        // sự kiện nền ngẫu nhiên
+        const p = ZP[zoneCur];
+        if (p) for (const [name, rate, cond] of p.evs) {
+          let r = rate;
+          if (cond === 'day') r *= Math.max(0, 1 - night * 1.4);
+          else if (cond === 'night') r *= Math.max(0, night * 1.3 - 0.1);
+          if (r > 0 && Math.random() < r * dt) {
+            const a = Math.random() * 6.283, rr = R(120, 700);
+            play(name, player.x + Math.cos(a) * rr, player.y + Math.sin(a) * rr * 0.6, { vol: 0.9, gap: 0.15 });
+          }
+        }
+        // nhịp tim khi máu thấp
+        if (!game.isOver && player.hp > 0 && player.hp < player.maxHp * 0.25) { hbT -= dt; if (hbT <= 0) { hbT = 0.95; play('heartbeat', undefined, undefined, { vol: 0.8 }); } } else hbT = 0;
+        // nền căng thẳng khi có boss đang đánh
+        ambT -= dt;
+        if (ambT <= 0) {
+          ambT = 0.25;
+          let best = null, bd = 900;
+          for (const e of game.enemies) if (e.d.boss && e.alerted) { const dd = Math.hypot(e.x - player.x, e.y - player.y); if (dd < bd) { bd = dd; best = e; } }
+          const t = ac.currentTime;
+          if (best && !game.isOver) {
+            const root = BOSS_ROOT[best.type] || 50, en = best.hp < best.maxHp * 0.4 ? 1.5 : 1;
+            A.boss.b1.frequency.setTargetAtTime(root, t, 0.5); A.boss.b2.frequency.setTargetAtTime(root * 1.5, t, 0.5);
+            A.boss.g.gain.setTargetAtTime(0.045 * en * (1 - bd / 1100), t, 0.6);
+          } else A.boss.g.gain.setTargetAtTime(0, t, 0.8);
+        }
+      }
+      const SURF = { village: 'dirt', meadow: 'grass', forest: 'grass', field: 'grass', rocky: 'stone', swamp: 'swamp', cave: 'stone', volcano: 'ash', farm: 'grass', sanctum: 'stone', frost: 'snow', void: 'void', deadland: 'ash' };
+
+      /* ---------- API công khai ---------- */
+      function unlock() {
+        if (!ac) init();
+        if (!ac) return;
+        if (ac.state === 'suspended' && ac.resume) ac.resume();
+        if (zoneWant && zoneWant !== zoneCur && ac.state === 'running') applyZone(zoneWant);
+      }
+      ['pointerdown', 'touchend', 'keydown', 'click'].forEach((ev) => window.addEventListener(ev, unlock, { passive: true }));
+      document.addEventListener('visibilitychange', () => { if (!ac || !ac.suspend) return; if (document.hidden) ac.suspend(); else if (!muted) ac.resume(); });
+
+      function setMuted(m) {
+        muted = !!m; save();
+        if (master) master.gain.setTargetAtTime(muted ? 0 : vol, ac.currentTime, 0.05);
+        if (!muted) { unlock(); play('ui'); }
+      }
+      function setVol(v) {
+        vol = Math.max(0, Math.min(1, v)); save();
+        if (master && !muted) master.gain.setTargetAtTime(vol, ac.currentTime, 0.05);
+        if (!muted) play('ui', undefined, undefined, { gap: 0 });
+      }
+
+      return {
+        init, play, update, unlock, LIB, VO, ZP, LV, lkey, SKT, COLK,
+        _raw(v) { raw = !!v; },
+        isMuted: () => muted, getVol: () => vol,
+        toggleMute() { setMuted(!muted); if (typeof showToast === 'function') showToast(muted ? '🔇 Đã tắt âm thanh (phím V)' : '🔊 Đã bật âm thanh (phím V)', 1400); },
+        volStep(dlt) { setVol(vol + dlt); if (typeof showToast === 'function') showToast(`🔊 Âm lượng: ${Math.round(vol * 100)}%`, 1200); },
+        setZone(id) { zoneWant = id; if (ac && ac.state === 'running') applyZone(id); },
+        step(zoneId, onRoad) { stepAlt ^= 1; play('step', undefined, undefined, { s: onRoad && zoneId !== 'swamp' && zoneId !== 'frost' ? 'dirt' : (SURF[zoneId] || 'grass'), vol: 0.9 - stepAlt * 0.12 }); },
+        swing(st) { play('swing', undefined, undefined, { st }); },
+        skill(k) { play('skill', undefined, undefined, { k }); },
+        portal(ch) { play('portalCharge', undefined, undefined, { k: Math.min(1, ch / 0.9), gap: 0.2 }); },
+        pickup(rarity) { play(['rare', 'epic', 'legendary', 'mythic'].includes(rarity) ? 'pickupRare' : 'pickup'); },
+        hit(e, crit) {
+          const w = player.equip.weapon, it = w && ITEMS[w], st = (it && it.wStyle) || 'sword';
+          play('hit', e.x, e.y, { st, crit });
+          if (game.time - (e._hv || -9) > 0.4) { e._hv = game.time; play('mob', e.x, e.y, { type: e.type, kind: 'hurt', boss: !!e.d.boss }); }
+        },
+        die(e) {
+          play('coin', undefined, undefined, { vol: 0.7 });
+          play('mob', e.x, e.y, { type: e.type, kind: 'die', boss: !!e.d.boss, gap: 0 });
+          if (e.d.boss) play('boom', e.x, e.y, { k: e.type === 'seraph' ? 'holy' : e.type === 'cerberus' || e.type === 'satan' ? 'void' : 'fire', big: 1, gap: 0 });
+        },
+        meteorFall(m) { play('meteorFall', m.x, m.y, { dur: m.maxT, k: m.c === '253,230,138' ? 'holy' : m.c === '168,85,247' ? 'void' : 'fire', gap: 0.02 }); },
+        boom(m) { play('boom', m.x, m.y, { k: m.c === '253,230,138' ? 'holy' : m.c === '168,85,247' ? 'void' : 'fire' }); },
+        // Gọi sau mỗi lần cập nhật quái: nhận ra chuyển trạng thái → phát âm
+        enemy(e, ps, pa, dt) {
+          if (!ac || muted || e.hp <= 0) return;
+          const s = e.state, boss = !!e.d.boss, ty = e.type;
+          const m = (kind, extra) => play('mob', e.x, e.y, Object.assign({ type: ty, kind, boss }, extra));
+          if (!pa && e.alerted && game.time - (e._ag || -99) > 6) { e._ag = game.time; m('aggro', { gap: boss ? 0 : 0.05 }); }
+          if (ps !== s) {
+            if (s === 'skill') play('tele', e.x, e.y, { k: SKT[e.sk] || 'wild', boss });
+            else if (ps === 'skill') play('skillRelease', e.x, e.y, { id: e.sk, type: ty, boss });
+            else if (s === 'windup') m('windup');
+            else if (ps === 'windup' && s === 'idle') m('attack');
+            else if (s === 'meteor') play('cast', e.x, e.y, { type: ty });
+            else if (s === 'bwind') play('inhale', e.x, e.y, {});
+            else if (s === 'breath') play('breath', e.x, e.y, { gap: 0 });
+            else if (s === 'cwind') m('windup2');
+            else if (s === 'charge') play('rush', e.x, e.y, { type: ty });
+            else if (s === 'slam' && ps === 'idle') play('slamWind', e.x, e.y, {});
+            else if (ps === 'slam') play('slam', e.x, e.y, {});
+          } else if (s === 'idle' && !e.alerted && dt && Math.random() < dt * 0.03) {
+            if (Math.abs(e.x - player.x) < 650 && Math.abs(e.y - player.y) < 450) m('idle', { gap: 1.0 });
+          }
+        }
+      };
+    })();
+
     // Thu phóng khung nhìn (zoom) - có thể chỉnh bằng nút Zoom hoặc phím + / -
     const ZOOM_KEY = 'meo_hiep_si_zoom';
     const ZOOM_MIN = 1.0, ZOOM_MAX = 2.2;
@@ -1473,6 +2202,7 @@
       player.inv.splice(idx, 1);
       if (old) player.inv.push({ id: old, qty: 1 });
       player.equip[it.type] = s.id;
+      SFX.play(it.type === 'weapon' ? 'equipWeapon' : 'equipArmor');
       recalcStats();
       ui.selInv = -1;
       markDirty();
@@ -1498,6 +2228,7 @@
       player.gold -= recipe.gold;
       for (const [mId, qty] of recipe.mats) removeItemById(mId, qty);
       addItem(recipe.out, 1);
+      SFX.play('anvil');
       spawnBurstParticles(player.x, player.y, 24, { colors: ['#fb923c', '#fde047', '#ffffff'], upBias: 90 });
       showToast(`Rèn thành công ${ITEMS[recipe.out].name}!`, 2800);
       markDirty();
@@ -1512,12 +2243,14 @@
       if (it.heal) {
         if (player.hp >= player.maxHp) { showToast('HP đã đầy!'); return false; }
         player.hp = Math.min(player.maxHp, player.hp + it.heal);
+        SFX.play('drink', undefined, undefined, { k: 'hp' });
         addPopup(player.x, player.y - 70, `+${it.heal} HP`, '#86efac', 20);
         game.rings.push({ x: player.x, y: player.y + 30, r0: 10, r1: 70, life: 0.4, maxLife: 0.4, color: '#4ade80', w: 4 });
         spawnBurstParticles(player.x, player.y, 14, { colors: ['#86efac', '#4ade80', '#ffffff'], upBias: 90, minSpd: 30, maxSpd: 100 });
       } else if (it.mana) {
         if (player.mp >= player.maxMp) { showToast('MP đã đầy!'); return false; }
         player.mp = Math.min(player.maxMp, player.mp + it.mana);
+        SFX.play('drink', undefined, undefined, { k: 'mp' });
         addPopup(player.x, player.y - 70, `+${it.mana} MP`, '#7dd3fc', 20);
         game.rings.push({ x: player.x, y: player.y + 30, r0: 10, r1: 70, life: 0.4, maxLife: 0.4, color: '#38bdf8', w: 4 });
         spawnBurstParticles(player.x, player.y, 14, { colors: ['#7dd3fc', '#38bdf8', '#ffffff'], upBias: 90, minSpd: 30, maxSpd: 100 });
@@ -1539,7 +2272,7 @@
         if (kind === 'hp' && it.heal && (best < 0 || it.heal < ITEMS[player.inv[best].id].heal)) best = i;
         if (kind === 'mp' && it.mana) { best = i; break; }
       }
-      if (best < 0) { showToast(kind === 'hp' ? 'Hết bình máu!' : 'Hết bình mana!'); return; }
+      if (best < 0) { SFX.play('deny'); showToast(kind === 'hp' ? 'Hết bình máu!' : 'Hết bình mana!'); return; }
       if (useConsumable(best)) player.potCd = 0.8;
     }
 
@@ -1569,6 +2302,7 @@
         player.level += 1;
         player.points += 3;
         leveled = true;
+        SFX.play('levelup');
         const unlocked = Object.values(SKILLS).find((s) => s.lv === player.level);
         recalcStats();
         player.hp = player.maxHp;
@@ -1602,6 +2336,7 @@
     function acceptQuest(q) {
       if (questState(q) !== 'available') return;
       game.quests[q.id] = { accepted: true, done: false, progress: 0 };
+      SFX.play('questAccept');
       showToast(`Nhận nhiệm vụ: ${q.name}`);
       markDirty();
     }
@@ -1612,6 +2347,7 @@
       for (const [id, n] of q.reward.items) addItem(id, n);
       player.gold += q.reward.gold;
       game.quests[q.id].done = true;
+      SFX.play('questDone');
       gainXp(q.reward.xp);
       showToast(`Hoàn thành "${q.name}"! +${q.reward.xp} XP, +${q.reward.gold} vàng`, 3000);
       markDirty();
@@ -1766,6 +2502,7 @@
       const idx = game.enemies.indexOf(e);
       if (idx < 0) return;
       game.enemies.splice(idx, 1);
+      SFX.die(e);
       const d = e.d;
       const f = e.lv - 1;
       const xp = Math.round(d.xp * (1 + 0.15 * f));
@@ -1787,6 +2524,7 @@
       got.forEach((id, k) => {
         if (addItem(id, 1)) {
           const it = ITEMS[id];
+          SFX.pickup(it.rarity);
           addPopup(e.x, e.y - e.h * 0.7 - 26 - k * 22, `+ ${it.name}`, RARITY_COLOR[it.rarity], 18);
           if (['rare', 'epic', 'legendary', 'mythic'].includes(it.rarity)) showToast(`Nhặt được ${it.name} (${RARITY_NAME[it.rarity]})!`, 3000);
         } else showToast('Túi đồ đã đầy!');
@@ -1812,6 +2550,7 @@
       const r = rollDmg(mult, bonus);
       const dmg = Math.max(1, r.d - e.armor);
       e.hp -= dmg;
+      SFX.hit(e, r.crit);
       e.hitFlash = 0.22;
       e.alerted = true;
       e.squashX = 1.22;
@@ -1819,6 +2558,7 @@
       player.combatT = 6;
       player.combo += 1;
       player.comboTimer = 4.0;
+      if (player.combo % 5 === 0) SFX.play('combo', undefined, undefined, { n: player.combo });
 
       const ang = Math.atan2(e.y - player.y, e.x - player.x);
       const kbMul = e.d.boss ? 0.14 : 1;
@@ -1843,19 +2583,24 @@
       if (allowPassive && player.equip.weapon && ITEMS[player.equip.weapon]) {
         const p = ITEMS[player.equip.weapon].passive;
         if (p === 'lifesteal') {
+          SFX.play('passive', e.x, e.y, { p });
           const heal = Math.max(1, Math.round(dmg * 0.12));
           player.hp = Math.min(player.maxHp, player.hp + heal);
           addPopup(player.x, player.y - 68, `+${heal}`, '#c084fc', 16);
         } else if (p === 'chill') {
+          SFX.play('passive', e.x, e.y, { p });
           e.chillTimer = 2.6;
           spawnBurstParticles(e.x, e.y, 6, { colors: ['#38bdf8', '#e0f2fe'], minSpd: 30, maxSpd: 100 });
         } else if (p === 'burn') {
+          SFX.play('passive', e.x, e.y, { p });
           e.burnTimer = 3.0;
           spawnBurstParticles(e.x, e.y, 7, { colors: ['#fb923c', '#fde047'], minSpd: 40, maxSpd: 130 });
         } else if (p === 'stun' && Math.random() < 0.28) {
+          SFX.play('passive', e.x, e.y, { p });
           e.stun = Math.max(e.stun, e.d.boss ? 0.45 : 1.1);
           addPopup(e.x, e.y - e.h * 0.72, 'CHOÁNG!', '#fde047', 17);
         } else if (p === 'lightning' && Math.random() < 0.45) {
+          SFX.play('passive', e.x, e.y, { p });
           let bounces = 0;
           let prev = { x: e.x, y: e.y - 10 };
           for (const other of [...game.enemies]) {
@@ -1877,6 +2622,7 @@
       player.hp = Math.max(0, player.hp - dmg);
       player.hitFlashTimer = 0.4;
       player.invulnTimer = 0.75;
+      SFX.play('hurt');
       player.combatT = 6;
       player.squashX = 1.25; player.squashY = 0.76;
       addScreenShake(8, 0.2);
@@ -1886,6 +2632,7 @@
       spawnBurstParticles(player.x, player.y, 12, { colors: ['#f87171', '#fca5a5', '#ffffff'], minSpd: 60, maxSpd: 190 });
       addPopup(player.x, player.y - 60, `-${dmg}`, '#f87171', 24);
       if (player.hp <= 0) {
+        SFX.play('playerDie');
         game.isOver = true;
         releaseAllInputs();
         gameOverSummary.textContent = `Cấp ${player.level} • Hạ gục: ${game.kills} quái • Vàng: ${player.gold}. Bạn sẽ hồi sinh tại Làng Mèo (mất 10% vàng).`;
@@ -1894,6 +2641,7 @@
     }
 
     function respawnPlayer() {
+      SFX.play('teleport');
       player.gold = Math.floor(player.gold * 0.9);
       player.x = 450; player.y = 775;
       player.lungeVx = 0; player.lungeVy = 0; player.dash = null;
@@ -2022,6 +2770,11 @@
       }
     }
     function updateEnemy(e, dt) {
+      const _ps = e.state, _pa = e.alerted;
+      _updateEnemyCore(e, dt);
+      SFX.enemy(e, _ps, _pa, dt);
+    }
+    function _updateEnemyCore(e, dt) {
       const d = e.d;
       { const sp = Math.hypot(e.vx, e.vy); e.stride += dt * (sp > 8 ? 7 + sp * 0.045 : 10); }
       e.squashX = lerp(e.squashX, 1, Math.min(1, dt * 12));
@@ -2217,7 +2970,7 @@
             colors: ['rgba(235, 232, 205, 0.55)', 'rgba(200, 196, 170, 0.45)'],
             minSpd: 12, maxSpd: 40 * big, upBias: 14, minSize: 3 * big, maxSize: 6 * big, minLife: 0.25, maxLife: 0.45
           });
-          if (d.boss) addScreenShake(1.6, 0.08);
+          if (d.boss) { addScreenShake(1.6, 0.08); SFX.play('bossStep', e.x, e.y, { type: e.type }); }
         }
       }
       e.x = clamp(e.x, z.x + 40, z.x + z.w - 40);
@@ -2272,6 +3025,7 @@
       const spdFactor = st === 'twin' || st === 'claw' ? 0.68 : st === 'greatsword' || st === 'hammer' ? 1.22 : 1.0;
       player.attackCooldown = Math.max(0.16, (0.35 - player.stats.agi * 0.0025) * spdFactor);
       player.attackPoseTimer = 0.24;
+      SFX.swing(st);
       player.squashX = 1.18; player.squashY = 0.85;
       inputState.buttons.paw.pressAnim = 1;
 
@@ -2307,12 +3061,14 @@
       });
 
       if (wIt && wIt.passive === 'wave') {
+        SFX.play('passive', undefined, undefined, { p: 'wave' });
         game.projectiles.push({
           x: player.x + aim.x * 36, y: player.y + aim.y * 28,
           vx: aim.x * 560, vy: aim.y * 560, angle: ang,
           radius: 46, life: 0.55, maxLife: 0.55, color: '#fde047', mult: 1.15, hit: new Set()
         });
       } else if (wIt && wIt.passive === 'shockwave') {
+        SFX.play('passive', undefined, undefined, { p: 'shockwave' });
         game.projectiles.push({
           x: player.x + aim.x * 34, y: player.y + aim.y * 26,
           vx: aim.x * 460, vy: aim.y * 460, angle: ang,
@@ -2335,6 +3091,7 @@
     function performDodge() {
       if (game.isOver || ui.panel || player.dodgeCd > 0 || player.dash) return;
       player.dodgeCd = 1.6;
+      SFX.play('dodge');
       inputState.buttons.dodge.pressAnim = 1;
       const aim = getAimDirection();
       player.dash = { t: 0.16, dx: aim.x, dy: aim.y, hit: new Set(), harmless: true };
@@ -2347,15 +3104,16 @@
       if (game.isOver || ui.panel) return false;
       const sk = SKILLS[key];
       inputState.buttons[key].pressAnim = 1;
-      if (player.level < sk.lv) { showToast(`${sk.name} mở khóa ở cấp ${sk.lv}`); return false; }
+      if (player.level < sk.lv) { SFX.play('deny'); showToast(`${sk.name} mở khóa ở cấp ${sk.lv}`); return false; }
       if (player.cds[key] > 0) return false;
-      if (player.mp < sk.mp) { showToast(`Không đủ MP (cần ${sk.mp})!`); return false; }
+      if (player.mp < sk.mp) { SFX.play('deny'); showToast(`Không đủ MP (cần ${sk.mp})!`); return false; }
       return true;
     }
     function payCast(key) {
       const sk = SKILLS[key];
       player.mp -= sk.mp;
       player.cds[key] = sk.cd;
+      SFX.skill(key);
       player.attackPoseTimer = 0.25;
       player.combatT = 6;
     }
@@ -2418,10 +3176,12 @@
     function openPanel(name) {
       if (game.isOver) return;
       ui.panel = name; ui.selInv = -1; ui.confirmReset = false;
+      SFX.play('uiOpen');
       releaseAllInputs();
     }
     function closePanel() {
       ui.panel = null; ui.npc = null; ui.confirmReset = false;
+      SFX.play('uiClose');
       markDirty();
     }
     function openNpc(npc) {
@@ -2469,13 +3229,15 @@
           addPopup(c.x, c.y - 34, `+${q} ${ITEMS[id].name}`, '#86efac', 15);
           spawnBurstParticles(c.x, c.y - 10, 5, { colors: ['#86efac', '#fde047'], upBias: 60, minSpd: 20, maxSpd: 90 });
         }
-        if (n) farmGain(n * 2);
+        if (n) { SFX.play('harvest'); farmGain(n * 2); }
       } else if (s.t === 'w') {
+        SFX.play('water');
         for (const c of s.l) { c.w = 60; spawnBurstParticles(c.x, c.y - 20, 4, { colors: ['#7dd3fc', '#ffffff'], upBias: 30, minSpd: 10, maxSpd: 60 }); }
         addPopup(player.x, player.y - 70, '💧 Tưới nước (lớn nhanh x2)', '#7dd3fc', 17); farmGain(1);
       } else {
         const c = s.l[0], [id, cdv] = ANIMAL[c.k], q = 1 + (Math.random() < bonus ? 1 : 0);
         if (!addItem(id, q)) { showToast('Túi đồ đã đầy!'); return true; }
+        SFX.play(c.k === 'cow' ? 'moo' : c.k === 'sheep' ? 'baa' : 'cluck'); SFX.play('pickup');
         c.cd = cdv; addPopup(c.x, c.y - 50, `+${q} ${ITEMS[id].name}`, '#fde68a', 16); farmGain(2);
       }
       return true;
@@ -2801,9 +3563,11 @@
         on.ch = 0; return;
       }
       on.ch += dt;
+      SFX.portal(on.ch);
       if (Math.random() < dt * 20) spawnBurstParticles(player.x, player.y - 30, 1, { colors: [on.col, '#ffffff'], upBias: 60, minSpd: 20, maxSpd: 70 });
       if (on.ch > 0.9) {
         on.ch = 0;
+        SFX.play('teleport');
         const d = PORTALS[on.to];
         game.rings.push({ x: player.x, y: player.y, r0: 10, r1: 140, life: 0.4, maxLife: 0.4, color: on.col, w: 7 });
         player.x = d.x; player.y = d.y + 90; player.dash = null; player.lungeVx = 0; player.lungeVy = 0; player.pcd = 1.5;
@@ -2851,6 +3615,7 @@
       if (game.isOver || ui.panel) return;
 
       game.time += dt;
+      SFX.update(dt);
       updateDayNight(dt);
       game.saveTimer += dt;
       if (game.saveTimer > 6) {
@@ -2964,6 +3729,7 @@
         player.stepDustTimer -= dt;
         if (player.stepDustTimer <= 0) {
           player.stepDustTimer = 0.22;
+          SFX.step(curZone.id, player.onRoad);
           spawnBurstParticles(player.x - player.facing * 8, player.y + 44, 2, {
             colors: curZone.id === 'volcano' ? ['rgba(251,146,60,0.6)', 'rgba(120,113,108,0.5)'] : ['rgba(241, 245, 225, 0.65)', 'rgba(214, 211, 190, 0.5)'],
             minSpd: 10, maxSpd: 36, upBias: 16, minSize: 3.5, maxSize: 6.5, minLife: 0.24, maxLife: 0.42
@@ -2987,6 +3753,7 @@
       if (game.lastZone !== zone.id) {
         if (game.lastZone !== null) showToast(zone.safe ? `${zone.name} — khu an toàn` : `${zone.name} (${zone.lv})`, 2400);
         game.lastZone = zone.id;
+        SFX.setZone(zone.id);
       }
 
       for (const e of [...game.enemies]) {
@@ -3013,7 +3780,9 @@
       for (let i = game.meteors.length - 1; i >= 0; i--) {
         const m = game.meteors[i];
         m.t -= dt;
+        if (!m.snd) { m.snd = 1; SFX.meteorFall(m); }
         if (m.t <= 0) {
+          SFX.boom(m);
           game.rings.push({ x: m.x, y: m.y, r0: 10, r1: m.r * 1.35, life: 0.35, maxLife: 0.35, color: '#fb923c', w: 7 });
           spawnBurstParticles(m.x, m.y, 24, { colors: ['#fde047', '#fb923c', '#ef4444'], minSpd: 80, maxSpd: 260, upBias: 60 });
           addScreenShake(9, 0.22);
@@ -3026,6 +3795,7 @@
         q.x += q.vx * dt; q.y += q.vy * dt; q.life -= dt;
         if (Math.hypot(player.x - q.x, player.y - q.y) < q.r + 18) {
           damagePlayer(q.dmg, q.x - q.vx * 0.05, q.y - q.vy * 0.05);
+          SFX.play('eprojHit', q.x, q.y, { col: q.col });
           if (q.slow) player.slowT = 2.5;
           spawnBurstParticles(q.x, q.y, 8, { colors: [q.col, '#ffffff'], minSpd: 40, maxSpd: 150 });
           q.life = 0;
@@ -3036,6 +3806,7 @@
       for (let i = game.firePatches.length - 1; i >= 0; i--) {
         const fp = game.firePatches[i];
         fp.life -= dt;
+        if (Math.random() < dt * 2.5) SFX.play('crackle', fp.x, fp.y);
         if (Math.random() < dt * 8) {
           spawnBurstParticles(fp.x + rand(-fp.r * 0.6, fp.r * 0.6), fp.y + rand(-fp.r * 0.3, fp.r * 0.3), 1, {
             colors: ['#fb923c', '#fde047'], upBias: 45, minSpd: 10, maxSpd: 40, minLife: 0.25, maxLife: 0.45
@@ -4506,12 +5277,13 @@
     }
 
     const topButtons = [
-      { id: 'char', label: 'Nhân vật', x: 646, y: 14, w: 108, h: 50, fn: () => openPanel('char') },
-      { id: 'inv', label: 'Túi đồ', x: 760, y: 14, w: 90, h: 50, fn: () => openPanel('inv') },
-      { id: 'quest', label: 'Nhiệm vụ', x: 856, y: 14, w: 108, h: 50, fn: () => openPanel('quest') },
-      { id: 'craft', label: 'Rèn đồ', x: 970, y: 14, w: 102, h: 50, fn: () => openPanel('craft') },
-      { id: 'zin', label: '🔍 +', x: 1056, y: 100, w: 98, h: 52, fn: () => setZoom(zoom + 0.2) },
-      { id: 'zout', label: '🔍 −', x: 1164, y: 100, w: 100, h: 52, fn: () => setZoom(zoom - 0.2) }
+      { id: 'char', label: 'Nhân vật', x: 640, y: 14, w: 100, h: 50, fn: () => openPanel('char') },
+      { id: 'inv', label: 'Túi đồ', x: 746, y: 14, w: 84, h: 50, fn: () => openPanel('inv') },
+      { id: 'quest', label: 'Nhiệm vụ', x: 836, y: 14, w: 100, h: 50, fn: () => openPanel('quest') },
+      { id: 'craft', label: 'Rèn đồ', x: 942, y: 14, w: 96, h: 50, fn: () => openPanel('craft') },
+      { id: 'zin', label: '🔍 +', x: 1056, y: 118, w: 98, h: 52, fn: () => setZoom(zoom + 0.2) },
+      { id: 'zout', label: '🔍 −', x: 1164, y: 118, w: 100, h: 52, fn: () => setZoom(zoom - 0.2) },
+      { id: 'snd', get label() { return SFX.isMuted() ? '🔇' : '🔊'; }, x: 1056, y: 178, w: 38, h: 38, fn: () => SFX.toggleMute() }
     ];
 
     function drawHudOverlay() {
@@ -4574,8 +5346,8 @@
       }
       {
         const hh = Math.floor(DN.hour), mm = Math.floor((DN.hour % 1) * 60);
-        RR(1100, 172, 164, 30, 9, 'rgba(20, 30, 18, 0.82)', 'rgba(250, 204, 21, 0.6)', 2);
-        T(`${DN.daylight > 0.5 ? '☀' : '🌙'} ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`, 1182, 188, 14, '#fde68a', 'center', 800);
+        RR(1100, 184, 164, 30, 9, 'rgba(20, 30, 18, 0.82)', 'rgba(250, 204, 21, 0.6)', 2);
+        T(`${DN.daylight > 0.5 ? '☀' : '🌙'} ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`, 1182, 200, 14, '#fde68a', 'center', 800);
       }
       if (player.points > 0) {
         const b = topButtons[0];
@@ -4714,9 +5486,71 @@
       drawPot('potMp', '#38bdf8', potionCount('mp'));
     }
 
+    function miniRect() { const w = 216; return { x: STAGE_W - w - 16, y: 14, w, h: Math.round(w * (WORLD_H / WORLD_W)) }; }
+    const MAP_ICON = { village: '🏠', meadow: '🌿', forest: '🌲', field: '🐗', rocky: '⛰️', swamp: '🐸', cave: '🕳️', volcano: '🌋', farm: '🌾', sanctum: '⛪', frost: '❄️', void: '🌌', deadland: '💀' };
+    const MAP_BOSS = { cave: '🐻', volcano: '🐉', sanctum: '👼', frost: '🐺', void: '🐕', deadland: '😈' };
+    // ===== Bản đồ thế giới (bấm vào bản đồ nhỏ để mở, ✕ / bấm ra ngoài / Esc / G để đóng) =====
+    function drawWorldMap() {
+      ui.hits = [];
+      ctx.fillStyle = 'rgba(6, 10, 6, 0.86)'; ctx.fillRect(0, 0, STAGE_W, STAGE_H);
+      const pw = Math.min(1240, STAGE_W - 40), ph = 650, px = (STAGE_W - pw) / 2, py = (STAGE_H - ph) / 2;
+      RR(px, py, pw, ph, 18, '#1e2c1d', '#eab308', 3);
+      hit(0, 0, STAGE_W, STAGE_H, closePanel);
+      hit(px, py, pw, ph, null);
+      const mw = pw - 40, mh = Math.round(mw * (WORLD_H / WORLD_W)), mx = px + 20, my = py + 70, sx = mw / WORLD_W, sy = mh / WORLD_H;
+      const X = (wx) => mx + wx * sx, Y = (wy) => my + wy * sy, t = performance.now() / 1000;
+      const cur = zoneAt(player.x, player.y), sel = ui.mapSel && ZONE_BY_ID[ui.mapSel], info = sel || cur;
+      hit(mx, my, mw, mh, () => { const z = zoneAt((ui.clickX - mx) / sx, (ui.clickY - my) / sy); ui.mapSel = ui.mapSel === z.id ? null : z.id; });
+      T('🗺️ Bản đồ thế giới', px + 26, py + 34, 24, '#fde047', 'left', 800);
+      T(`${sel ? '📌' : '📍 Bạn đang ở:'} ${info.name} — ${info.lv}`, px + 330, py + 34, 17, info.safe ? '#86efac' : '#fecaca', 'left', 700);
+      ctx.save(); ctx.beginPath(); ctx.roundRect(mx, my, mw, mh, 12); ctx.clip();
+      ctx.fillStyle = '#2d4726'; ctx.fillRect(mx, my, mw, mh);
+      for (const z of ZONES) {
+        const zx = X(z.x), zy = Y(z.y), zw = z.w * sx, zh = z.h * sy;
+        ctx.globalAlpha = 0.88; ctx.fillStyle = z.mini; ctx.fillRect(zx, zy, zw, zh); ctx.globalAlpha = 1;
+        ctx.strokeStyle = z.dungeon ? 'rgba(232,121,249,0.95)' : 'rgba(0,0,0,0.45)'; ctx.lineWidth = z.dungeon ? 3 : 2; if (z.dungeon) ctx.setLineDash([9, 6]);
+        ctx.strokeRect(zx + 1, zy + 1, zw - 2, zh - 2); ctx.setLineDash([]);
+        if (sel && sel.id === z.id) { ctx.strokeStyle = '#fde047'; ctx.lineWidth = 4; ctx.strokeRect(zx + 3, zy + 3, zw - 6, zh - 6); }
+      }
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = 'rgba(240,214,160,0.85)'; ctx.lineWidth = 3;
+      for (const r of ROADS) { ctx.beginPath(); r.forEach(([a, b], i) => (i ? ctx.lineTo(X(a), Y(b)) : ctx.moveTo(X(a), Y(b)))); ctx.stroke(); }
+      ctx.strokeStyle = 'rgba(232,121,249,0.6)'; ctx.lineWidth = 1.6; ctx.setLineDash([5, 5]);
+      PORTALS.forEach((p, i) => { if (p.to > i) { const q = PORTALS[p.to]; ctx.beginPath(); ctx.moveTo(X(p.x), Y(p.y)); ctx.lineTo(X(q.x), Y(q.y)); ctx.stroke(); } });
+      ctx.setLineDash([]); ctx.restore();
+      for (const z of ZONES) {
+        const cx = X(z.x + z.w / 2), cy = Y(z.y + z.h / 2), small = z.h * sy < 64;
+        T(MAP_ICON[z.id] || '📍', cx, cy - (small ? 8 : 14), small ? 18 : 24, '#ffffff', 'center', 700);
+        TS(z.name, cx, cy + (small ? 11 : 7), 12, '#ffffff', 'center', 800);
+        if (!small) TS(z.lv, cx, cy + 22, 10, '#fde68a', 'center', 700);
+      }
+      for (const p of PORTALS) { ctx.fillStyle = '#d946ef'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), 3.5, 0, PI2); ctx.fill(); ctx.stroke(); if (zoneAt(p.x, p.y).id !== 'village') T('🌀', X(p.x), Y(p.y) - 11, 15, '#ffffff', 'center', 700); }
+      T('🌀', X(845), Y(770) - 4, 15, '#ffffff', 'center', 700);
+      for (const n of NPCS) { ctx.fillStyle = '#fde047'; ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(X(n.x), Y(n.y), 3.5, 0, PI2); ctx.fill(); ctx.stroke(); }
+      for (const z of ZONES) if (z.boss) {
+        const alive = game.enemies.some((e) => e.d.boss && e.zoneId === z.id), bx = X(z.boss.x), by = Y(z.boss.y);
+        ctx.save(); ctx.globalAlpha = alive ? 1 : 0.4;
+        if (alive) { ctx.strokeStyle = `rgba(239,68,68,${0.5 + 0.4 * Math.sin(t * 4)})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(bx, by, 18 + Math.sin(t * 4) * 2, 0, PI2); ctx.stroke(); }
+        ctx.fillStyle = 'rgba(15,23,42,0.88)'; ctx.beginPath(); ctx.arc(bx, by, 14, 0, PI2); ctx.fill();
+        T(MAP_BOSS[z.id] || '👹', bx, by + 1, 20, '#ffffff', 'center', 700);
+        ctx.restore();
+      }
+      ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 1.5; ctx.strokeRect(X(cam.x), Y(cam.y), viewW() * sx, viewH() * sy);
+      const pxm = X(player.x), pym = Y(player.y), ph2 = (t % 1.2) / 1.2;
+      ctx.strokeStyle = `rgba(56,189,248,${1 - ph2})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(pxm, pym, 16 + ph2 * 16, 0, PI2); ctx.stroke();
+      ctx.fillStyle = '#0ea5e9'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(pxm, pym, 13, 0, PI2); ctx.fill(); ctx.stroke();
+      T('🐱', pxm, pym + 1, 17, '#ffffff', 'center', 700);
+      RR(mx, my, mw, mh, 12, null, '#eab308', 2.5);
+      const items = [['🐱', 'Bạn'], ['🌀', 'Cổng dịch chuyển'], ['😈', 'Boss (mờ = đang hồi sinh)'], ['🟡', 'NPC'], ['🏠', 'Khu an toàn'], ['🟪', 'Hầm ngục (nét đứt)'], ['🛤️', 'Đường an toàn']];
+      let lx = px + 26; const ly = my + mh + 24;
+      for (const [ic, lb] of items) { T(ic, lx, ly, 18, '#ffffff', 'left', 700); setFont(14, 700); const w = ctx.measureText(lb).width; T(lb, lx + 28, ly, 14, '#e2e8f0', 'left', 700); lx += 28 + w + 24; }
+      T('Chạm vào vùng để xem thông tin  •  Chạm ngoài khung hoặc nút ✕ để đóng  •  Phím G / Esc', px + 26, ly + 28, 13, '#94a3b8', 'left', 600);
+      const cb = { x: px + pw - 82, y: py + 12, w: 62, h: 48 };
+      RR(cb.x, cb.y, cb.w, cb.h, 12, '#991b1b', '#fca5a5', 2.5);
+      T('✕', cb.x + cb.w / 2, cb.y + cb.h / 2 + 1, 24, '#ffffff', 'center', 800);
+      hit(cb.x, cb.y, cb.w, cb.h, closePanel);
+    }
     function drawMinimap() {
-      const mw = 176, mh = Math.round(mw * (WORLD_H / WORLD_W));
-      const mx = STAGE_W - mw - 16, my = 14;
+      const { x: mx, y: my, w: mw, h: mh } = miniRect();
       ctx.save();
       ctx.beginPath(); ctx.roundRect(mx, my, mw, mh, 10); ctx.clip();
       ctx.fillStyle = '#2d4726'; ctx.fillRect(mx, my, mw, mh);
@@ -4735,6 +5569,10 @@
       }
       ctx.fillStyle = '#e879f9';
       for (const p of PORTALS) { ctx.beginPath(); ctx.arc(mx + (p.x / WORLD_W) * mw, my + (p.y / WORLD_H) * mh, 2.2, 0, PI2); ctx.fill(); }
+      for (const z of ZONES) if (z.boss) { const alive = game.enemies.some((e) => e.d.boss && e.zoneId === z.id); ctx.globalAlpha = alive ? 1 : 0.35; T(MAP_BOSS[z.id] || '👹', mx + (z.boss.x / WORLD_W) * mw, my + (z.boss.y / WORLD_H) * mh, 13, '#ffffff', 'center', 700); }
+      ctx.globalAlpha = 1;
+      T('🏠', mx + (450 / WORLD_W) * mw, my + (730 / WORLD_H) * mh, 13, '#ffffff', 'center', 700);
+      T('🌾', mx + (950 / WORLD_W) * mw, my + (2040 / WORLD_H) * mh, 12, '#ffffff', 'center', 700);
       ctx.strokeStyle = 'rgba(255,255,255,0.65)'; ctx.lineWidth = 1.4;
       ctx.strokeRect(mx + (cam.x / WORLD_W) * mw, my + (cam.y / WORLD_H) * mh, (viewW() / WORLD_W) * mw, (viewH() / WORLD_H) * mh);
       const px = mx + (player.x / WORLD_W) * mw, py = my + (player.y / WORLD_H) * mh;
@@ -4742,6 +5580,8 @@
       ctx.beginPath(); ctx.arc(px, py, 4.5, 0, PI2); ctx.fill(); ctx.stroke();
       ctx.restore();
       RR(mx, my, mw, mh, 10, null, 'rgba(250, 204, 21, 0.8)', 2.5);
+      RR(mx + mw - 30, my + mh - 24, 26, 20, 6, 'rgba(15,23,42,0.88)', '#fde047', 1.5);
+      T('🔍', mx + mw - 17, my + mh - 13, 13, '#ffffff', 'center', 700);
     }
 
     function drawItemIcon(id, cx, cy, size = 34) {
@@ -4975,7 +5815,7 @@
             hit(x + colW - 86, y + 12, 74, 34, () => {
               if (player.gold < it.price) { showToast('Không đủ vàng!'); return; }
               if (!canFit([[id, 1]])) { showToast('Túi đồ đầy!'); return; }
-              player.gold -= it.price; addItem(id, 1); markDirty();
+              player.gold -= it.price; addItem(id, 1); SFX.play('coin'); markDirty();
             });
           });
         } else {
@@ -4989,7 +5829,7 @@
             RR(px + pw - 134, y + 11, 90, 34, 8, '#b45309', '#fbbf24', 1.5);
             T(`+${unit}g`, px + pw - 89, y + 28, 13, '#ffffff', 'center', 800);
             hit(px + pw - 134, y + 11, 90, 34, () => {
-              player.gold += unit; removeAt(idx, 1); ui.selInv = -1; markDirty();
+              player.gold += unit; removeAt(idx, 1); SFX.play('coin'); ui.selInv = -1; markDirty();
             });
           });
         }
@@ -5032,7 +5872,7 @@
         drawBossBar();
         drawMinimap();
         if (!ui.panel && !game.isOver) drawControlsOverlay();
-        if (ui.panel) drawPanel();
+        if (ui.panel === 'map') drawWorldMap(); else if (ui.panel) drawPanel();
       } catch (err) {
         reportRuntimeError('Lỗi hiển thị khung hình', err);
         try {
@@ -5071,6 +5911,7 @@
       for (let i = ui.hits.length - 1; i >= 0; i--) {
         const h = ui.hits[i];
         if (px >= h.x && px <= h.x + h.w && py >= h.y && py <= h.y + h.h) {
+          ui.clickX = px; ui.clickY = py;
           if (h.fn) h.fn();
           return;
         }
@@ -5084,7 +5925,7 @@
       const px = pt.x, py = pt.y;
 
       if (ui.panel) {
-        if (e.button === 0 || e.pointerType !== 'mouse') dispatchPanelClick(px, py);
+        if (e.button === 0 || e.pointerType !== 'mouse') { SFX.play('ui'); dispatchPanelClick(px, py); }
         return;
       }
 
@@ -5094,6 +5935,7 @@
           return;
         }
       }
+      { const mr = miniRect(); if (px >= mr.x && px <= mr.x + mr.w && py >= mr.y && py <= mr.y + mr.h) { ui.mapSel = null; openPanel('map'); return; } }
 
       const B = inputState.buttons;
       if (hitCircle(px, py, B.paw, 1.25)) {
@@ -5160,9 +6002,13 @@
         if (ui.panel) closePanel();
         return;
       }
+      if (e.code === 'KeyV') { SFX.toggleMute(); return; }
+      if (e.code === 'BracketRight') { SFX.volStep(0.1); return; }
+      if (e.code === 'BracketLeft') { SFX.volStep(-0.1); return; }
       if (e.code === 'Equal' || e.code === 'NumpadAdd') { setZoom(zoom + 0.1); return; }
       if (e.code === 'Minus' || e.code === 'NumpadSubtract') { setZoom(zoom - 0.1); return; }
       if (e.code === 'KeyN') { DN.time = (DN.time + 0.125) % 1; updateDayNight(0); showToast('Tua thời gian: ' + String(Math.floor(DN.hour)).padStart(2, '0') + ':00', 1400); return; }
+      if (e.code === 'KeyG' && (!ui.panel || ui.panel === 'map')) { if (ui.panel) closePanel(); else { ui.mapSel = null; openPanel('map'); } return; }
       if (ui.panel) return;
       if (e.code === 'KeyE') tryInteract();
       else if (e.code === 'Space' || e.code === 'KeyJ') { if (!tryInteract()) performNormalAttack(); }
