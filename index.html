@@ -950,7 +950,18 @@
       [[3650, 2000], [3650, 2650]],
       [[5400, 2000], [5800, 2250], [5800, 3500], [6700, 4000]]
     ];
-    const ROAD_R = 50;
+    // ===== Hồ nước (có ảnh phản chiếu) =====
+    const LAKES = [
+      { x: 1250, y: 230, rx: 200, ry: 85, tint: 'rgba(40,120,180,0.32)' },
+      { x: 3000, y: 330, rx: 260, ry: 110, tint: 'rgba(40,120,180,0.32)' },
+      { x: 4300, y: 1020, rx: 230, ry: 100, tint: 'rgba(40,120,180,0.32)' },
+      { x: 1100, y: 1250, rx: 130, ry: 75, tint: 'rgba(40,120,180,0.32)' },
+      { x: 2750, y: 2250, rx: 300, ry: 130, swamp: true, tint: 'rgba(40,110,90,0.4)' },
+      { x: 4500, y: 2450, rx: 250, ry: 105, swamp: true, tint: 'rgba(40,110,90,0.4)' },
+      { x: 1250, y: 2245, rx: 170, ry: 65, tint: 'rgba(40,120,180,0.32)' }
+    ];
+    const lakeNear = (x, y, pad) => LAKES.some((l) => ((x - l.x) / (l.rx + pad)) ** 2 + ((y - l.y) / (l.ry + pad)) ** 2 < 1);
+    const ROAD_R = 115; // nửa bề rộng đường mòn (cũ: 50)
     function roadDist(x, y) {
       let m = 1e9;
       for (const r of ROADS) for (let i = 0; i < r.length - 1; i++) {
@@ -960,6 +971,28 @@
         if (d < m) m = d;
       }
       return m;
+    }
+    // ===== Đổi màn: mỗi vùng là một màn riêng. Đi theo đường mòn tới mép vùng sẽ tối màn rồi sang vùng mới =====
+    const inRect = (z, x, y) => x >= z.x && x < z.x + z.w && y >= z.y && y < z.y + z.h;
+    function stageCamX(v) {
+      const z = ZONE_BY_ID[game.stage], vw = viewW();
+      if (!z) return clamp(v, 0, WORLD_W - vw);
+      return z.w <= vw ? z.x + z.w / 2 - vw / 2 : clamp(v, z.x, z.x + z.w - vw);
+    }
+    function stageCamY(v) {
+      const z = ZONE_BY_ID[game.stage], vh = viewH();
+      if (!z) return clamp(v, 0, WORLD_H - vh);
+      return z.h <= vh ? z.y + z.h / 2 - vh / 2 : clamp(v, z.y, z.y + z.h - vh);
+    }
+    // Cửa ải: nơi đường mòn cắt qua ranh giới hai vùng
+    const GATES = [];
+    for (const r of ROADS) for (let i = 0; i < r.length - 1; i++) {
+      const ax = r[i][0], ay = r[i][1], dx = r[i + 1][0] - ax, dy = r[i + 1][1] - ay, len = Math.hypot(dx, dy) || 1;
+      let prev = zoneAt(ax, ay);
+      for (let k = 1, n = Math.ceil(len / 6); k <= n; k++) {
+        const x = ax + dx * k / n, y = ay + dy * k / n, z = zoneAt(x, y);
+        if (z !== prev) { GATES.push({ x, y, dx: dx / len, dy: dy / len, from: prev, to: z }); prev = z; }
+      }
     }
     const RARITY_COLOR = { common: '#cbd5e1', uncommon: '#4ade80', rare: '#60a5fa', epic: '#c084fc', legendary: '#fb923c', mythic: '#f43f5e' };
     const RARITY_NAME = { common: 'Thường', uncommon: 'Khá', rare: 'Hiếm', epic: 'Sử thi', legendary: 'Huyền thoại', mythic: 'Thần thoại' };
@@ -1990,7 +2023,7 @@
 
     function spawnBurstParticles(x, y, count, opts = {}) {
       for (let i = 0; i < count; i++) {
-        if (game.particles.length > 280) break;
+        if (game.particles.length > 150) break;
         const ang = opts.angle !== undefined
           ? opts.angle + rand(-(opts.spread || Math.PI), opts.spread || Math.PI)
           : Math.random() * PI2;
@@ -2052,6 +2085,7 @@
       ];
       for (const h of world.houses) obstacles.push({ t: 'r', x: h.x, y: h.y - 46, w: h.w, h: 46 });
       obstacles.push({ t: 'c', x: world.well.x, y: world.well.y, r: 26 });
+      for (const l of LAKES) { const r = l.ry * 0.8; for (let x = -l.rx + r; x <= l.rx - r + 0.1; x += r * 0.7) obstacles.push({ t: 'c', x: l.x + x, y: l.y, r }); }
 
       const addTree = (x, y, kind, s, v) => {
         world.trees.push({ x, y, kind, s, v, phase: rng() * PI2 });
@@ -2080,7 +2114,7 @@
         if (rng() > (density[z.id] || 0)) continue;
         if (z.boss && Math.hypot(x - z.boss.x, y - z.boss.y) < 340) continue;
         if (z.id === 'deadland' && (Math.hypot(x - 10200, y - 2140) < 330 || world.houses.some((h) => h.ruin && x > h.x - 70 && x < h.x + h.w + 70 && y > h.y - 200 && y < h.y + 70))) continue;
-        if (PORTALS.some((p) => Math.hypot(p.x - x, p.y - y) < 115) || roadDist(x, y) < 80) continue;
+        if (PORTALS.some((p) => Math.hypot(p.x - x, p.y - y) < 115) || roadDist(x, y) < ROAD_R + 30 || lakeNear(x, y, 55)) continue;
         if (Math.abs(y - 725) < 70 && x > 880 && x < 2400) continue;
         if (Math.abs(x - 450) < 60 && (y < 520 || y > 940)) continue;
         if (placed.some((p) => Math.hypot(p.x - x, p.y - y) < 88)) continue;
@@ -2099,7 +2133,7 @@
         const gx = 50 + rng() * (WORLD_W - 100);
         const gy = 80 + rng() * (WORLD_H - 130);
         const z = zoneAt(gx, gy);
-        if (roadDist(gx, gy) < 62) continue;
+        if (roadDist(gx, gy) < ROAD_R + 12 || lakeNear(gx, gy, 24)) continue;
         if (z.id === 'cave' || z.id === 'rocky' || z.id === 'volcano' || z.id === 'sanctum' || z.id === 'deadland' || z.dungeon) continue;
         if (z.id === 'farm' && FARM_PLOTS.some((p) => gx > p.x - 30 && gx < p.x + p.w + 30 && gy > p.y - 30 && gy < p.y + p.h + 30)) continue;
         if (z.id === 'village' && gy > 680 && gy < 920 && gx > 160 && gx < 800) continue;
@@ -2517,13 +2551,15 @@
       return e;
     }
 
+    const MOB_SCALE = 0.5; // tỉ lệ số quái thường (boss/quái cố định giữ nguyên)
     function initWorldEnemies() {
       game.enemies = [];
       game.respawns = [];
       for (const z of ZONES) {
         if (!z.spawns) continue;
         for (const sp of z.spawns) {
-          for (let i = 0; i < sp.n; i++) spawnEnemy(sp.t, z, randInt(sp.lv[0], sp.lv[1]), sp.fixed || null);
+          const cnt = sp.fixed ? sp.n : Math.max(1, Math.round(sp.n * MOB_SCALE));
+          for (let i = 0; i < cnt; i++) spawnEnemy(sp.t, z, randInt(sp.lv[0], sp.lv[1]), sp.fixed || null);
         }
       }
     }
@@ -3318,8 +3354,8 @@
      * ============================================================================
      */
     function updateCamera(dt, snap) {
-      const tx = clamp(player.x - viewW() / 2, 0, WORLD_W - viewW());
-      const ty = clamp(player.y - viewH() / 2, 0, WORLD_H - viewH());
+      const tx = stageCamX(player.x - viewW() / 2);
+      const ty = stageCamY(player.y - viewH() / 2);
       if (snap) { cam.x = tx; cam.y = ty; }
       else {
         const k = Math.min(1, dt * 8.5);
@@ -3603,6 +3639,76 @@
       ctx.fillRect(0, 0, STAGE_W, STAGE_H);
     }
 
+
+    // ===== RTX: bloom phát sáng, tia nắng, chói nắng, màu điện ảnh (bật/tắt bằng phím T hoặc nút RTX) =====
+    const RTX = { on: true };
+    try { if (localStorage.getItem('mhs_rtx') === '0') RTX.on = false; } catch (err) { /* ignore */ }
+    function setRTX(v) {
+      RTX.on = v;
+      try { localStorage.setItem('mhs_rtx', v ? '1' : '0'); } catch (err) { /* ignore */ }
+      showToast(v ? '✨ RTX: BẬT' : 'RTX: TẮT', 1400);
+    }
+    function rtxPrep() {
+      const w0 = Math.max(96, Math.round(STAGE_W / 3)), h0 = Math.round(STAGE_H / 3);
+      if (RTX.w0 === w0) return;
+      RTX.w0 = w0;
+      const mk = (w, h) => { const c = createOffscreen(Math.max(8, w), Math.max(8, h)); const g = c.getContext('2d'); g.imageSmoothingEnabled = true; return { c, g }; };
+      RTX.s0 = mk(w0, h0); RTX.s1 = mk(w0, h0); RTX.s2 = mk(w0 >> 1, h0 >> 1); RTX.s3 = mk(w0 >> 2, h0 >> 2);
+    }
+    function drawRTX() {
+      if (!RTX.on) return;
+      rtxPrep();
+      const W = STAGE_W, H = STAGE_H, t = game.time;
+      const night = 1 - DN.daylight;
+      const tw = clamp(1 - Math.abs(DN.sunH) / 0.32, 0, 1);
+      const open = (1 - DN.cave) * (1 - DN.volc);
+      // 1) Bloom: thu nhỏ khung hình, lọc vùng sáng (nhân chính nó 3 lần), làm mờ rồi cộng lại
+      const { s0, s1, s2, s3 } = RTX;
+      s0.g.globalCompositeOperation = 'copy'; s0.g.drawImage(canvas, 0, 0, canvas.width, canvas.height, 0, 0, s0.c.width, s0.c.height);
+      s1.g.globalCompositeOperation = 'copy'; s1.g.drawImage(s0.c, 0, 0);
+      s1.g.globalCompositeOperation = 'multiply'; s1.g.drawImage(s0.c, 0, 0); s1.g.drawImage(s0.c, 0, 0);
+      s2.g.globalCompositeOperation = 'copy'; s2.g.drawImage(s1.c, 0, 0, s2.c.width, s2.c.height);
+      s3.g.globalCompositeOperation = 'copy'; s3.g.drawImage(s2.c, 0, 0, s3.c.width, s3.c.height);
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = 0.55; ctx.drawImage(s2.c, 0, 0, W, H);
+      ctx.globalAlpha = 0.55; ctx.drawImage(s3.c, 0, 0, W, H);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.1 + 0.12 * night; ctx.drawImage(s3.c, 0, 0, W, H);
+      // 2) Tia nắng (god rays) + chói nắng khi trời sáng ngoài trời
+      const ray = DN.daylight * open;
+      if (ray > 0.02) {
+        const ax = W * 1.03, ay = -H * 0.14, base = Math.atan2(H * 0.8, -W * 0.5), len = Math.hypot(W, H) * 1.5;
+        const col = `255,${Math.round(244 - 70 * tw)},${Math.round(205 - 105 * tw)}`;
+        ctx.globalCompositeOperation = 'screen';
+        for (let i = 0; i < 8; i++) {
+          const a = base + (i - 3.5) * 0.115 + Math.sin(t * 0.15 + i * 1.7) * 0.015;
+          const hw = 0.024 + 0.011 * Math.sin(i * 3.1 + 1);
+          const k = (0.55 + 0.45 * Math.sin(t * 0.45 + i * 2.3)) * ray * (0.032 + 0.022 * tw);
+          const gx = ax + Math.cos(a) * len, gy = ay + Math.sin(a) * len;
+          const gr = ctx.createLinearGradient(ax, ay, gx, gy);
+          gr.addColorStop(0, `rgba(${col},${(k * 1.6).toFixed(3)})`);
+          gr.addColorStop(0.7, `rgba(${col},${(k * 0.4).toFixed(3)})`);
+          gr.addColorStop(1, `rgba(${col},0)`);
+          ctx.fillStyle = gr;
+          ctx.beginPath(); ctx.moveTo(ax, ay);
+          ctx.lineTo(ax + Math.cos(a - hw) * len, ay + Math.sin(a - hw) * len);
+          ctx.lineTo(ax + Math.cos(a + hw) * len, ay + Math.sin(a + hw) * len);
+          ctx.closePath(); ctx.fill();
+        }
+        const sg = ctx.createRadialGradient(W * 0.96, H * 0.03, 0, W * 0.96, H * 0.03, 420);
+        sg.addColorStop(0, `rgba(${col},${(0.13 * ray).toFixed(3)})`); sg.addColorStop(1, `rgba(${col},0)`);
+        ctx.fillStyle = sg; ctx.fillRect(0, 0, W, H);
+      }
+      // 3) Chỉnh màu điện ảnh: sáng ấm / tối lạnh (hiệu ứng soft-light)
+      ctx.globalCompositeOperation = 'soft-light'; ctx.globalAlpha = 1;
+      const cg = ctx.createLinearGradient(0, 0, 0, H);
+      cg.addColorStop(0, night > 0.5 ? 'rgba(110,140,255,0.14)' : 'rgba(255,196,128,0.13)');
+      cg.addColorStop(1, night > 0.5 ? 'rgba(30,40,120,0.16)' : 'rgba(100,150,235,0.12)');
+      ctx.fillStyle = cg; ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    }
+
     function setZoom(z) {
       zoom = Math.round(clamp(z, ZOOM_MIN, ZOOM_MAX) * 20) / 20;
       try { localStorage.setItem(ZOOM_KEY, String(zoom)); } catch (err) { /* ignore */ }
@@ -3881,6 +3987,21 @@ function drawPortal(g,t,o){
       if (game.isOver || ui.panel) return;
 
       game.time += dt;
+      if (game.zoneFade > 0) game.zoneFade = Math.max(0, game.zoneFade - dt * 1.8);
+      if (game.trans) {
+        const tr = game.trans; tr.t += dt;
+        if (tr.phase === 'out') {
+          game.fadeA = Math.min(1, tr.t / 0.28);
+          if (tr.t >= 0.28) {
+            player.x = tr.x; player.y = tr.y; player.dash = null; player.lungeVx = 0; player.lungeVy = 0;
+            game.stage = tr.zoneId; tr.phase = 'in'; tr.t = 0;
+            updateCamera(0, true);
+          }
+        } else {
+          game.fadeA = Math.max(0, 1 - tr.t / 0.4);
+          if (tr.t >= 0.4) { game.trans = null; game.fadeA = 0; }
+        }
+      }
       SFX.update(dt);
       updateDayNight(dt);
       game.saveTimer += dt;
@@ -3890,7 +4011,7 @@ function drawPortal(g,t,o){
       }
 
       const curZone = zoneAt(player.x, player.y);
-      if (curZone.id === 'volcano' && Math.random() < dt * 7 && game.particles.length < 250) {
+      if (curZone.id === 'volcano' && Math.random() < dt * 7 && game.particles.length < 140) {
         game.particles.push({
           x: cam.x + rand(30, viewW() - 30), y: cam.y + viewH() + 8,
           vx: rand(-25, 35), vy: rand(-95, -45), gravity: -15, drag: 0.99,
@@ -3969,8 +4090,27 @@ function drawPortal(g,t,o){
         if (ds.t <= 0) player.dash = null;
       }
 
-      player.x += (player.vx + player.lungeVx + dvx) * dt;
-      player.y += (player.vy + player.lungeVy + dvy) * dt;
+      const prevPX = player.x, prevPY = player.y;
+      if (!game.stage) game.stage = zoneAt(player.x, player.y).id;
+      if (!(game.trans && game.trans.phase === 'out')) {
+        player.x += (player.vx + player.lungeVx + dvx) * dt;
+        player.y += (player.vy + player.lungeVy + dvy) * dt;
+      }
+      if (!game.trans) {
+        const sz = ZONE_BY_ID[game.stage];
+        if (!inRect(sz, player.x, player.y)) {
+          const nz = zoneAt(player.x, player.y);
+          if (!inRect(sz, prevPX, prevPY)) {
+            // dịch chuyển / hồi sinh: sang màn mới ngay
+            game.stage = nz.id; game.zoneFade = 0.9; updateCamera(0, true);
+          } else if (nz.id !== sz.id && roadDist(player.x, player.y) < ROAD_R) {
+            // đi qua cửa ải bằng đường mòn: tối màn rồi sang vùng mới
+            game.trans = { phase: 'out', t: 0, zoneId: nz.id, x: clamp(player.x, nz.x + 140, nz.x + nz.w - 140), y: clamp(player.y, nz.y + 140, nz.y + nz.h - 140) };
+          } else if (inRect(sz, player.x, prevPY)) player.y = prevPY;
+          else if (inRect(sz, prevPX, player.y)) player.x = prevPX;
+          else { player.x = prevPX; player.y = prevPY; }
+        }
+      }
       player.x = clamp(player.x, PLAY_BOUNDS.minX, PLAY_BOUNDS.maxX);
       player.y = clamp(player.y, PLAY_BOUNDS.minY, PLAY_BOUNDS.maxY);
       resolveObstacles(player, 16, 36);
@@ -4023,7 +4163,7 @@ function drawPortal(g,t,o){
       }
 
       for (const e of [...game.enemies]) {
-        if (Math.abs(e.x - player.x) < 1600 && Math.abs(e.y - player.y) < 1200) updateEnemy(e, dt);
+        if (Math.abs(e.x - player.x) < 1200 && Math.abs(e.y - player.y) < 900) updateEnemy(e, dt);
       }
       updateCritters(dt);
       updateFarm(dt);
@@ -4173,7 +4313,7 @@ function drawPortal(g,t,o){
       for (let i = 0; i < 110; i++) {
         const lx = VZ.x + 60 + rng() * (VZ.w - 120);
         const ly = VZ.y + 60 + rng() * (VZ.h - 120);
-        if (Math.hypot(lx - VB.x, ly - VB.y) < 260 || roadDist(lx, ly) < 110) continue;
+        if (Math.hypot(lx - VB.x, ly - VB.y) < 260 || roadDist(lx, ly) < ROAD_R + 60) continue;
         const lr = 28 + rng() * 44;
         world.lava.push({ x: lx, y: ly, r: lr });
         const lg = g.createRadialGradient(lx, ly, 4, lx, ly, lr);
@@ -4187,13 +4327,56 @@ function drawPortal(g,t,o){
 
       const drawSoftPath = (pts) => {
         g.lineCap = 'round'; g.lineJoin = 'round';
-        g.strokeStyle = 'rgba(135, 108, 62, 0.28)'; g.lineWidth = 104;
+        g.strokeStyle = 'rgba(135, 108, 62, 0.28)'; g.lineWidth = ROAD_R * 2.08;
         g.beginPath(); g.moveTo(pts[0][0], pts[0][1]);
         for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]);
         g.stroke();
-        g.strokeStyle = 'rgba(150, 118, 70, 0.55)'; g.lineWidth = 80; g.stroke();
-        g.strokeStyle = 'rgba(222, 192, 136, 0.92)'; g.lineWidth = 62; g.stroke();
+        g.strokeStyle = 'rgba(150, 118, 70, 0.55)'; g.lineWidth = ROAD_R * 1.6; g.stroke();
+        g.strokeStyle = 'rgba(222, 192, 136, 0.92)'; g.lineWidth = ROAD_R * 1.24; g.stroke();
       };
+      { // ===== Hồ nước: bãi cát, mặt nước, gợn sóng, lá sen, lau sậy =====
+        const lr = mulberry32(9090);
+        for (const l of LAKES) {
+          g.fillStyle = l.swamp ? 'rgba(96,86,56,0.95)' : 'rgba(208,192,144,0.95)'; g.strokeStyle = 'rgba(100,84,52,0.6)'; g.lineWidth = 3;
+          g.beginPath(); g.ellipse(l.x, l.y + 4, l.rx + 18, l.ry + 13, 0, 0, PI2); g.fill(); g.stroke();
+          const wg = g.createRadialGradient(l.x - l.rx * 0.25, l.y - l.ry * 0.35, 10, l.x, l.y, l.rx);
+          if (l.swamp) { wg.addColorStop(0, '#5b9a78'); wg.addColorStop(0.7, '#3a7058'); wg.addColorStop(1, '#2a5240'); }
+          else { wg.addColorStop(0, '#4aa3d6'); wg.addColorStop(0.7, '#2a78ad'); wg.addColorStop(1, '#1d5a88'); }
+          g.fillStyle = wg; g.strokeStyle = 'rgba(14,52,84,0.7)'; g.lineWidth = 4;
+          g.beginPath(); g.ellipse(l.x, l.y, l.rx, l.ry, 0, 0, PI2); g.fill(); g.stroke();
+          g.strokeStyle = 'rgba(255,255,255,0.22)'; g.lineWidth = 2;
+          for (let k = 0; k < 8; k++) { const a = lr() * PI2, rr = 0.2 + lr() * 0.6; g.beginPath(); g.ellipse(l.x + Math.cos(a) * l.rx * rr * 0.7, l.y + Math.sin(a) * l.ry * rr * 0.7, 16 + lr() * 26, 5 + lr() * 8, 0, 0.2, Math.PI * 0.8); g.stroke(); }
+          for (let k = 0; k < 7; k++) {
+            const a = lr() * PI2, rr = 0.25 + lr() * 0.55, px = l.x + Math.cos(a) * l.rx * rr, py = l.y + Math.sin(a) * l.ry * rr;
+            g.fillStyle = l.swamp ? '#3f7d3a' : '#4c9a45'; g.beginPath(); g.ellipse(px, py, 13, 7, 0, 0.35, PI2 - 0.1); g.lineTo(px, py); g.fill();
+            if (lr() < 0.4) { g.fillStyle = '#f9a8d4'; g.beginPath(); g.arc(px + 2, py - 2, 3.2, 0, PI2); g.fill(); }
+          }
+          g.strokeStyle = l.swamp ? '#5c6b34' : '#5e8f3a'; g.lineWidth = 2.4; g.lineCap = 'round';
+          for (let k = 0; k < 26; k++) {
+            const a = lr() * PI2, bx = l.x + Math.cos(a) * (l.rx + 6), by = l.y + Math.sin(a) * (l.ry + 4) + 4, hh = 16 + lr() * 14;
+            g.beginPath(); g.moveTo(bx, by); g.quadraticCurveTo(bx + (lr() - 0.5) * 8, by - hh * 0.6, bx + (lr() - 0.5) * 12, by - hh); g.stroke();
+            if (lr() < 0.35) { g.fillStyle = '#6b4a2b'; g.beginPath(); g.ellipse(bx + 1, by - hh, 2.4, 5, 0, 0, PI2); g.fill(); }
+          }
+        }
+      }
+      { // ===== Cửa ải đổi màn: vạch kẻ ngang đường + tên vùng phía bên kia =====
+        g.save();
+        g.font = '700 22px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+        for (const gt of GATES) {
+          const nx = -gt.dy, ny = gt.dx;
+          for (const side of [-1, 1]) {
+            const ox = gt.x + gt.dx * side * 26, oy = gt.y + gt.dy * side * 26;
+            g.strokeStyle = 'rgba(255,255,255,0.55)'; g.lineWidth = 5; g.setLineDash([16, 12]);
+            g.beginPath(); g.moveTo(ox - nx * ROAD_R * 0.95, oy - ny * ROAD_R * 0.95); g.lineTo(ox + nx * ROAD_R * 0.95, oy + ny * ROAD_R * 0.95); g.stroke();
+            g.setLineDash([]);
+            const tx = gt.x - gt.dx * side * 90, ty = gt.y - gt.dy * side * 90;
+            const label = '→ ' + (side > 0 ? gt.to : gt.from).name;
+            g.lineWidth = 5; g.strokeStyle = 'rgba(20,16,10,0.75)'; g.strokeText(label, tx, ty);
+            g.fillStyle = '#fff7d6'; g.fillText(label, tx, ty);
+          }
+        }
+        g.restore();
+      }
       const paths = ROADS;
       for (const p of paths) drawSoftPath(p);
 
@@ -4339,8 +4522,6 @@ function drawPortal(g,t,o){
         const fx = sway * 1.15, fy = -gt.h;
         ctx.save();
         ctx.globalAlpha = 0.38 + 0.18 * Math.sin(game.time * 2.2 + gt.phase);
-        ctx.shadowColor = gt.flowerCol;
-        ctx.shadowBlur = 13;
         ctx.fillStyle = gt.flowerCol;
         ctx.beginPath(); ctx.arc(fx, fy, 4.2, 0, PI2); ctx.fill();
         ctx.restore();
@@ -5515,6 +5696,42 @@ function drawPortal(g,t,o){
       ctx.restore();
     }
 
+    let lakeRefl = null;
+    function drawLakeReflections(cx, cy, vw, vh) {
+      const t = game.time;
+      for (const l of LAKES) {
+        if (l.x + l.rx < cx || l.x - l.rx > cx + vw || l.y + l.ry < cy || l.y - l.ry > cy + vh) continue;
+        const sw = Math.max(8, Math.round(2 * l.rx * zoom)), sh = Math.max(8, Math.round(2 * l.ry * zoom));
+        if (!lakeRefl) lakeRefl = createOffscreen(sw, sh);
+        if (lakeRefl.width < sw) lakeRefl.width = sw;
+        if (lakeRefl.height < sh) lakeRefl.height = sh;
+        const rg = lakeRefl.getContext('2d');
+        rg.setTransform(1, 0, 0, 1, 0, 0); rg.clearRect(0, 0, lakeRefl.width, lakeRefl.height);
+        // bản sao lật ngược của dải cảnh vật ngay phía bắc hồ (hàng 0 = mép bờ bắc)
+        rg.save(); rg.translate(0, sh); rg.scale(1, -1);
+        rg.drawImage(canvas, (l.x - l.rx - cx) * zoom, (l.y - 3 * l.ry - cy) * zoom, sw, sh, 0, 0, sw, sh);
+        rg.restore();
+        const top = l.y - l.ry, stripH = 5;
+        ctx.save();
+        ctx.beginPath(); ctx.ellipse(l.x, l.y, l.rx - 3, l.ry - 3, 0, 0, PI2); ctx.clip();
+        ctx.globalAlpha = 0.55;
+        for (let d = 0; d < 2 * l.ry; d += stripH) {
+          const off = Math.sin(t * 1.7 + d * 0.09 + l.x * 0.013) * (1.2 + d * 0.012);
+          ctx.drawImage(lakeRefl, 0, d * zoom, sw, Math.max(1, stripH * zoom), l.x - l.rx + off, top + d, 2 * l.rx, stripH + 0.6);
+        }
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = l.tint; ctx.fillRect(l.x - l.rx, top, 2 * l.rx, 2 * l.ry);
+        const sg = ctx.createLinearGradient(0, top, 0, top + 2 * l.ry);
+        sg.addColorStop(0, 'rgba(255,255,255,0.16)'); sg.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = sg; ctx.fillRect(l.x - l.rx, top, 2 * l.rx, 2 * l.ry);
+        ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = '#e0f2fe';
+        for (let i = 0; i < 9; i++) {
+          ctx.globalAlpha = 0.07 + 0.07 * Math.sin(t * 2 + i * 1.3);
+          ctx.fillRect(l.x + Math.sin(i * 2.7 + t * 0.35) * l.rx * 0.8 - 12, l.y + Math.cos(i * 1.9 + t * 0.27) * l.ry * 0.7, 24, 1.6);
+        }
+        ctx.restore();
+      }
+    }
     function renderWorld() {
       ctx.save();
       if (game.shakeTime > 0 && game.shakeMagnitude > 0) {
@@ -5522,8 +5739,8 @@ function drawPortal(g,t,o){
       }
       ensureWorldLayer();
       const vw = viewW(), vh = viewH();
-      const cx = clamp(Math.round(cam.x * zoom) / zoom, 0, WORLD_W - vw);
-      const cy = clamp(Math.round(cam.y * zoom) / zoom, 0, WORLD_H - vh);
+      const cx = stageCamX(Math.round(cam.x * zoom) / zoom);
+      const cy = stageCamY(Math.round(cam.y * zoom) / zoom);
       ctx.scale(zoom, zoom);
       ctx.save(); ctx.translate(-cx, -cy); ctx.fillStyle = bgPattern; ctx.fillRect(cx, cy, vw, vh); ctx.restore();
       ctx.drawImage(worldLayer, cx * WL_S, cy * WL_S, vw * WL_S, vh * WL_S, 0, 0, vw, vh);
@@ -5552,6 +5769,7 @@ function drawPortal(g,t,o){
       shadowPass = false;
       for (const it of list) it.fn();
 
+      drawLakeReflections(cx, cy, vw, vh);
       drawVfxAndPopups();
       ctx.restore();
       drawSunlightAtmosphere();
@@ -5599,6 +5817,7 @@ function drawPortal(g,t,o){
       { id: 'zin', label: '🔍 +', x: 1056, y: 118, w: 98, h: 52, fn: () => setZoom(zoom + 0.2) },
       { id: 'zout', label: '🔍 −', x: 1164, y: 118, w: 100, h: 52, fn: () => setZoom(zoom - 0.2) },
       { id: 'best', label: '📖 Sách Quái', x: 1056, y: 224, w: 98, h: 40, fn: () => openPanel('bestiary') },
+      { id: 'rtx', get label() { return RTX.on ? '✨ RTX bật' : 'RTX tắt'; }, x: 1056, y: 270, w: 98, h: 36, fn: () => setRTX(!RTX.on) },
       { id: 'snd', get label() { return SFX.isMuted() ? '🔇' : '🔊'; }, x: 1056, y: 178, w: 38, h: 38, fn: () => SFX.toggleMute() }
     ];
 
@@ -6291,12 +6510,25 @@ function drawPortal(g,t,o){
      * 13. MAIN RENDER LOOP WITH SAFE TRY/CATCH & FALLBACK RECOVERY
      * ============================================================================
      */
+    function drawStageMask() {
+      const z = ZONE_BY_ID[game.stage];
+      if (!z) return;
+      const x0 = (z.x - viewCx) * zoom, y0 = (z.y - viewCy) * zoom, x1 = (z.x + z.w - viewCx) * zoom, y1 = (z.y + z.h - viewCy) * zoom;
+      ctx.fillStyle = '#05060a';
+      if (y0 > 0) ctx.fillRect(0, 0, STAGE_W, y0);
+      if (y1 < STAGE_H) ctx.fillRect(0, y1, STAGE_W, STAGE_H - y1);
+      if (x0 > 0) ctx.fillRect(0, 0, x0, STAGE_H);
+      if (x1 < STAGE_W) ctx.fillRect(x1, 0, STAGE_W - x1, STAGE_H);
+    }
     function renderScene() {
       if (!ctx) return;
       try {
         shadowPass = false;
         renderWorld();
+        drawStageMask();
         drawLighting();
+        drawRTX();
+        { const fa = Math.max(Math.min(0.6, game.zoneFade || 0), game.fadeA || 0); if (fa > 0) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = fa; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height); ctx.restore(); } }
         drawHudOverlay();
         drawBossBar();
         drawMinimap();
@@ -6432,6 +6664,7 @@ function drawPortal(g,t,o){
         return;
       }
       if (e.code === 'KeyV') { SFX.toggleMute(); return; }
+      if (e.code === 'KeyT') { setRTX(!RTX.on); return; }
       if (e.code === 'BracketRight') { SFX.volStep(0.1); return; }
       if (e.code === 'BracketLeft') { SFX.volStep(-0.1); return; }
       if (e.code === 'Equal' || e.code === 'NumpadAdd') { setZoom(zoom + 0.1); return; }
