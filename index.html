@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>Mèo Hiệp Sĩ - RPG 2D (v5)</title>
+  <title>Mèo Hiệp Sĩ - RPG 2D (v6)</title>
   <meta name="claude:search" content="Mèo Hiệp Sĩ is a 2D top-down action RPG game played in the browser. Explore a large world, fight monsters and bosses, use skills, craft gear, and travel through portals to dungeons and a demon-occupied dead land ruled by the boss Satan. Tap the minimap to open a full world map with zone icons, portals and boss markers. Pixel-style fantasy look, similar to classic Zelda-like adventures.">
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <style>
@@ -165,15 +165,64 @@
       opacity: 1;
       transform: translateX(-50%) translateY(0);
     }
+
+    /* ===== Màn hình mở đầu ===== */
+    #appShell { transition: opacity 2.4s ease-out; }
+    #appShell.pre { opacity: 0; transition: none; }
+    #titleScreen {
+      position: fixed; inset: 0; z-index: 35; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      text-align: center; padding: 20px; overflow: hidden; cursor: pointer; user-select: none; -webkit-user-select: none;
+      background: radial-gradient(ellipse at 50% 38%, #2f5a2c 0%, #16301a 48%, #070f0a 100%);
+      transition: opacity 1.1s ease-in-out, visibility 0s linear 1.1s;
+    }
+    #titleScreen.leaving { opacity: 0; visibility: hidden; pointer-events: none; }
+    #titleScreen .ts-glow { position: absolute; left: 50%; top: 36%; width: 70vmin; height: 70vmin; transform: translate(-50%, -50%);
+      background: radial-gradient(circle, rgba(251,191,36,0.28) 0%, rgba(251,191,36,0) 65%); animation: tsPulse 4s ease-in-out infinite; }
+    @keyframes tsPulse { 0%,100% { opacity: .65; transform: translate(-50%,-50%) scale(1); } 50% { opacity: 1; transform: translate(-50%,-50%) scale(1.12); } }
+    #titleScreen .ts-cat { font-size: clamp(54px, 13vmin, 110px); line-height: 1; animation: tsFloat 3s ease-in-out infinite; filter: drop-shadow(0 8px 14px rgba(0,0,0,.55)); position: relative; }
+    @keyframes tsFloat { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-12px); } }
+    #titleScreen h1 { position: relative; margin: 10px 0 0; font-weight: 900; letter-spacing: .02em; font-size: clamp(34px, 9vmin, 78px); line-height: 1.05;
+      background: linear-gradient(180deg, #fff3b0 0%, #fbbf24 50%, #d97706 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
+      filter: drop-shadow(0 4px 0 #7c2d12) drop-shadow(0 8px 16px rgba(0,0,0,.6)); animation: tsIn 1.2s ease-out both; }
+    #titleScreen .ts-sub { position: relative; margin-top: 8px; color: #d9f99d; font-weight: 700; font-size: clamp(13px, 3vmin, 20px); letter-spacing: .28em; text-transform: uppercase; animation: tsIn 1.2s .3s ease-out both; }
+    @keyframes tsIn { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+    #titleScreen .ts-btn { position: relative; margin-top: clamp(22px, 6vmin, 46px); padding: 14px 44px; border: 3px solid #fde68a; border-radius: 999px; cursor: pointer;
+      font: 900 clamp(18px, 4vmin, 26px) Inter, system-ui, sans-serif; color: #3b1d05; background: linear-gradient(180deg, #fde047 0%, #f59e0b 60%, #d97706 100%);
+      box-shadow: 0 6px 0 #92400e, 0 14px 26px rgba(0,0,0,.55); animation: tsIn 1.2s .6s ease-out both, tsBtn 1.6s 1.8s ease-in-out infinite; }
+    #titleScreen .ts-btn:active { transform: translateY(4px); box-shadow: 0 2px 0 #92400e, 0 8px 14px rgba(0,0,0,.5); }
+    @keyframes tsBtn { 0%,100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+    #titleScreen .ts-hint { position: relative; margin-top: 16px; color: #bbf7d0; opacity: .8; font-size: clamp(11px, 2.4vmin, 14px); font-weight: 600; animation: tsIn 1.2s .9s ease-out both; }
+    #titleScreen .ts-fly { position: absolute; border-radius: 50%; background: #fef08a; box-shadow: 0 0 12px 4px rgba(254,240,138,.7); animation: tsFly linear infinite; opacity: 0; }
+    @keyframes tsFly { 0% { transform: translate(0,0); opacity: 0; } 15% { opacity: .95; } 85% { opacity: .95; } 100% { transform: translate(var(--dx), -40vh); opacity: 0; } }
+
+    /* ===== Lời thoại Satan ===== */
+    #demonSub { position: fixed; left: 50%; top: 18%; transform: translate(-50%, -12px); z-index: 28; max-width: min(86vw, 760px); padding: 12px 24px 14px;
+      text-align: center; pointer-events: none; opacity: 0; transition: opacity .35s ease, transform .35s ease; border-radius: 16px;
+      background: linear-gradient(180deg, rgba(60,6,10,.92), rgba(18,2,4,.94)); border: 2px solid #ef4444; box-shadow: 0 0 28px rgba(239,68,68,.55), 0 10px 30px rgba(0,0,0,.6); }
+    #demonSub.show { opacity: 1; transform: translate(-50%, 0); animation: demonShake .12s 3; }
+    #demonSub .who { color: #f87171; font-weight: 900; font-size: 13px; letter-spacing: .14em; text-transform: uppercase; margin-bottom: 4px; }
+    #demonSub .line { color: #fee2e2; font-weight: 800; font-size: clamp(15px, 2.8vmin, 22px); line-height: 1.35; text-shadow: 0 0 10px rgba(239,68,68,.8); }
+    @keyframes demonShake { 0%,100% { margin-left: 0; } 25% { margin-left: -4px; } 75% { margin-left: 4px; } }
   </style>
 </head>
 <body>
   <div id="safeProbe" style="position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);"></div>
-  <div id="appShell">
+  <div id="appShell" class="pre">
     <div id="stageBox">
       <canvas id="gameCanvas" width="1280" height="720"></canvas>
     </div>
   </div>
+
+  <div id="titleScreen">
+    <div class="ts-glow"></div>
+    <div class="ts-cat">🐱⚔️</div>
+    <h1>Mèo Hiệp Sĩ</h1>
+    <div class="ts-sub">RPG 2D • Phiêu Lưu</div>
+    <button class="ts-btn" id="titleStartBtn">▶ Bắt Đầu Game</button>
+    <div class="ts-hint" id="titleHint">Chạm vào màn hình hoặc nhấn Enter để vào game</div>
+  </div>
+
+  <div id="demonSub"><div class="who">😈 Satan Quỷ Vương</div><div class="line" id="demonLine"></div></div>
 
   <div id="toastBanner" role="status" aria-live="polite"></div>
 
@@ -896,28 +945,35 @@
      * ============================================================================
      */
     const WORLD_W = 13800;
-    const WORLD_H = 4800;
-    const WL_S = 0.5;
+    const WORLD_H = 7600; // mở rộng: +2800 (phía nam) — các vùng mới nằm dưới y=5600
+    const OLD_H = 4800;
+    const WL_S = 0.38; // giảm tỉ lệ lớp nền để canvas không vượt giới hạn bộ nhớ trên điện thoại
     const SAVE_KEY = 'meo_hiep_si_rpg_v3_arms_weapons';
     const MAX_LEVEL = 25;
     const INV_SIZE = 24;
+    const HOT_N = 5; // số ô trên thanh vũ khí nhanh
     const PLAY_BOUNDS = { minX: 50, maxX: WORLD_W - 50, minY: 70, maxY: WORLD_H - 40 };
 
     const ZONES = [
-      { id: 'village', name: 'Làng Mèo', x: 0, y: 500, w: 900, h: 460, safe: true, lv: 'Khu an toàn', mini: '#c9a96a', tint: 'rgba(218,192,130,0.45)' },
-      { id: 'meadow', name: 'Đồng Cỏ Slime', x: 0, y: 0, w: 1900, h: 500, lv: 'Lv 1-2', mini: '#7ccf5b', spawns: [{ t: 'slime', n: 16, lv: [1, 2] }] },
+      { id: 'village', name: 'Làng Mèo', x: 0, y: 300, w: 1900, h: 660, safe: true, lv: 'Khu an toàn', mini: '#c9a96a', tint: 'rgba(218,192,130,0.45)' },
+      { id: 'meadow', name: 'Đồng Cỏ Slime', x: 0, y: 0, w: 1900, h: 300, lv: 'Lv 1-2', mini: '#7ccf5b', spawns: [{ t: 'slime', n: 12, lv: [1, 2] }] },
       { id: 'forest', name: 'Rừng Sói Xám', x: 1900, y: 0, w: 3500, h: 1300, lv: 'Lv 2-5', mini: '#2f7d3a', tint: 'rgba(14,74,34,0.30)', spawns: [{ t: 'wolf', n: 34, lv: [2, 5] }] },
-      { id: 'field', name: 'Cánh Đồng Heo Rừng', x: 900, y: 500, w: 1000, h: 1180, lv: 'Lv 4-7', mini: '#c9b84d', tint: 'rgba(232,208,86,0.32)', spawns: [{ t: 'boar', n: 14, lv: [4, 7] }] },
+      { id: 'field', name: 'Cánh Đồng Heo Rừng', x: 900, y: 960, w: 1000, h: 720, lv: 'Lv 4-7', mini: '#c9b84d', tint: 'rgba(232,208,86,0.32)', spawns: [{ t: 'boar', n: 10, lv: [4, 7] }] },
       { id: 'rocky', name: 'Bãi Đá Hoang', x: 0, y: 960, w: 900, h: 720, lv: 'Lv 3-5', mini: '#8a8f98', tint: 'rgba(116,122,134,0.42)', spawns: [{ t: 'wolf', n: 6, lv: [3, 5] }, { t: 'slime', n: 6, lv: [3, 4] }] },
       { id: 'swamp', name: 'Đầm Lầy Độc', x: 1900, y: 1300, w: 3500, h: 1500, lv: 'Lv 7-10', mini: '#4d7c4f', tint: 'rgba(52,92,60,0.45)', spawns: [{ t: 'tslime', n: 26, lv: [7, 9] }, { t: 'boar', n: 12, lv: [7, 9] }] },
       { id: 'cave', name: 'Hang Gấu Chúa', x: 5400, y: 0, w: 3600, h: 1700, lv: 'Lv 6-10 (BOSS)', mini: '#5b5560', tint: 'rgba(46,40,62,0.58)', boss: { x: 7300, y: 850 }, spawns: [{ t: 'wolf', n: 13, lv: [6, 8] }, { t: 'boar', n: 13, lv: [6, 8] }, { t: 'bear', n: 1, lv: [10, 10], fixed: { x: 7300, y: 850 } }] },
       { id: 'volcano', name: 'Đỉnh Rồng Lửa', x: 5400, y: 1700, w: 3600, h: 1700, lv: 'Lv 11-15 (BOSS)', mini: '#b91c1c', tint: 'rgba(42,18,16,0.85)', boss: { x: 7300, y: 2550 }, spawns: [{ t: 'boar', n: 9, lv: [9, 11] }, { t: 'fslime', n: 16, lv: [10, 12] }, { t: 'dragon', n: 1, lv: [15, 15], fixed: { x: 7300, y: 2550 } }] },
       { id: 'farm', name: 'Nông Trại Bình Yên', x: 0, y: 1680, w: 1900, h: 720, safe: true, lv: 'Khu an toàn', mini: '#9bd35a', tint: 'rgba(130,200,70,0.38)' },
-      { id: 'sanctum', name: 'Thánh Điện Seraphim', x: 5400, y: 3400, w: 3600, h: 1400, lv: 'Lv 16-20 (BOSS)', mini: '#e8dcc0', tint: 'rgba(255,244,205,0.55)', boss: { x: 7300, y: 4100 }, spawns: [{ t: 'shade', n: 12, lv: [15, 17] }, { t: 'seraph', n: 1, lv: [18, 18], fixed: { x: 7300, y: 4100 } }] },
-      { id: 'frost', name: 'Hầm Băng Giá', x: 0, y: 2400, w: 1900, h: 2400, dungeon: true, arena: 'rgba(125,211,252,0.6)', lv: 'Lv 12-16 (HẦM NGỤC)', mini: '#7dd3fc', tint: 'rgba(110,170,225,0.6)', boss: { x: 950, y: 3700 }, spawns: [{ t: 'frostwolf', n: 16, lv: [12, 14] }, { t: 'fenrir', n: 1, lv: [16, 16], fixed: { x: 950, y: 3700 } }] },
-      { id: 'void', name: 'Ngục Hư Không', x: 1900, y: 2800, w: 3500, h: 2000, dungeon: true, arena: 'rgba(217,70,239,0.6)', lv: 'Lv 15-20 (HẦM NGỤC)', mini: '#7e22ce', tint: 'rgba(40,10,70,0.8)', boss: { x: 3650, y: 3800 }, spawns: [{ t: 'shade', n: 18, lv: [15, 17] }, { t: 'cerberus', n: 1, lv: [20, 20], fixed: { x: 3650, y: 3800 } }] },
-      { id: 'deadland', name: 'Vùng Đất Chết', x: 9000, y: 0, w: 2400, h: 4800, lv: 'Lv 18-24 (BOSS SATAN)', mini: '#7f1d1d', tint: 'rgba(70,8,14,0.7)', arena: 'rgba(239,68,68,0.7)', boss: { x: 10200, y: 3800 }, spawns: [{ t: 'imp', n: 28, lv: [17, 20] }, { t: 'hellhound', n: 20, lv: [18, 21] }, { t: 'demonbrute', n: 12, lv: [19, 22] }, { t: 'satan', n: 1, lv: [24, 24], fixed: { x: 10200, y: 3800 } }] },
-      { id: 'dragonrealm', name: 'Long Giới Hắc Ám', x: 11400, y: 0, w: 2400, h: 4800, dungeon: true, arena: 'rgba(80,170,255,0.65)', lv: 'Lv 22-25 (BOSS RỒNG ĐEN)', mini: '#1d4ed8', tint: 'rgba(8,16,52,0.8)', boss: { x: 12600, y: 2400 }, spawns: [{ t: 'shade', n: 14, lv: [20, 22] }, { t: 'blackdragon', n: 1, lv: [25, 25], fixed: { x: 12600, y: 2400 } }] }
+      { id: 'sanctum', name: 'Thánh Điện Seraphim', x: 5400, y: 3400, w: 3600, h: 2200, lv: 'Lv 16-20 (BOSS)', mini: '#e8dcc0', tint: 'rgba(255,244,205,0.55)', boss: { x: 7300, y: 4100 }, spawns: [{ t: 'shade', n: 20, lv: [15, 17] }, { t: 'seraph', n: 1, lv: [18, 18], fixed: { x: 7300, y: 4100 } }] },
+      { id: 'frost', name: 'Hầm Băng Giá', x: 0, y: 2400, w: 1900, h: 3200, dungeon: true, arena: 'rgba(125,211,252,0.6)', lv: 'Lv 12-16 (HẦM NGỤC)', mini: '#7dd3fc', tint: 'rgba(110,170,225,0.6)', boss: { x: 950, y: 3700 }, spawns: [{ t: 'frostwolf', n: 26, lv: [12, 14] }, { t: 'fenrir', n: 1, lv: [16, 16], fixed: { x: 950, y: 3700 } }] },
+      { id: 'void', name: 'Ngục Hư Không', x: 1900, y: 2800, w: 3500, h: 2800, dungeon: true, arena: 'rgba(217,70,239,0.6)', lv: 'Lv 15-20 (HẦM NGỤC)', mini: '#7e22ce', tint: 'rgba(40,10,70,0.8)', boss: { x: 3650, y: 3800 }, spawns: [{ t: 'shade', n: 30, lv: [15, 17] }, { t: 'cerberus', n: 1, lv: [20, 20], fixed: { x: 3650, y: 3800 } }] },
+      { id: 'deadland', name: 'Vùng Đất Chết', x: 9000, y: 0, w: 2400, h: 7600, lv: 'Lv 18-24 (BOSS SATAN)', mini: '#7f1d1d', tint: 'rgba(70,8,14,0.7)', arena: 'rgba(239,68,68,0.7)', boss: { x: 10200, y: 3800 }, spawns: [{ t: 'imp', n: 48, lv: [17, 20] }, { t: 'hellhound', n: 34, lv: [18, 21] }, { t: 'demonbrute', n: 22, lv: [19, 22] }, { t: 'satan', n: 1, lv: [24, 24], fixed: { x: 10200, y: 3800 } }] },
+      { id: 'dragonrealm', name: 'Long Giới Hắc Ám', x: 11400, y: 0, w: 2400, h: 7600, dungeon: true, arena: 'rgba(80,170,255,0.65)', lv: 'Lv 22-25 (BOSS RỒNG ĐEN)', mini: '#1d4ed8', tint: 'rgba(8,16,52,0.8)', boss: { x: 12600, y: 2400 }, spawns: [{ t: 'shade', n: 26, lv: [20, 22] }, { t: 'blackdragon', n: 1, lv: [25, 25], fixed: { x: 12600, y: 2400 } }] },
+      // ===== VÙNG MỚI (dải phía nam, y 5600 → 7600) =====
+      { id: 'mushroom', name: 'Rừng Nấm Phát Quang', x: 0, y: 5600, w: 2250, h: 2000, lv: 'Lv 9-12 (BOSS)', mini: '#8e5bb5', tint: 'rgba(150,70,185,0.40)', arena: 'rgba(190,242,100,0.55)', boss: { x: 1125, y: 6600 }, spawns: [{ t: 'tslime', n: 22, lv: [9, 11] }, { t: 'boar', n: 14, lv: [9, 11] }, { t: 'wolf', n: 10, lv: [9, 10] }, { t: 'bear', n: 1, lv: [12, 12], fixed: { x: 1125, y: 6600 } }] },
+      { id: 'desert', name: 'Sa Mạc Cát Lửa', x: 2250, y: 5600, w: 2250, h: 2000, lv: 'Lv 13-18 (BOSS)', mini: '#d9b36a', tint: 'rgba(232,184,96,0.50)', arena: 'rgba(251,146,60,0.6)', boss: { x: 3375, y: 6600 }, spawns: [{ t: 'fslime', n: 22, lv: [13, 15] }, { t: 'imp', n: 16, lv: [14, 16] }, { t: 'hellhound', n: 10, lv: [15, 17] }, { t: 'dragon', n: 1, lv: [18, 18], fixed: { x: 3375, y: 6600 } }] },
+      { id: 'ruins', name: 'Cổ Thành Đổ Nát', x: 4500, y: 5600, w: 2250, h: 2000, lv: 'Lv 17-21 (BOSS)', mini: '#a8a29e', tint: 'rgba(120,113,108,0.50)', arena: 'rgba(253,230,138,0.6)', boss: { x: 5625, y: 6600 }, spawns: [{ t: 'shade', n: 22, lv: [17, 19] }, { t: 'demonbrute', n: 12, lv: [18, 20] }, { t: 'imp', n: 14, lv: [17, 19] }, { t: 'seraph', n: 1, lv: [21, 21], fixed: { x: 5625, y: 6600 } }] },
+      { id: 'abyss', name: 'Vực Thẳm Tận Cùng', x: 6750, y: 5600, w: 2250, h: 2000, dungeon: true, lv: 'Lv 21-25 (HẦM NGỤC)', mini: '#5b21b6', tint: 'rgba(30,8,60,0.80)', arena: 'rgba(168,85,247,0.7)', boss: { x: 7875, y: 6600 }, spawns: [{ t: 'hellhound', n: 18, lv: [20, 22] }, { t: 'demonbrute', n: 16, lv: [21, 23] }, { t: 'shade', n: 18, lv: [20, 22] }, { t: 'cerberus', n: 1, lv: [24, 24], fixed: { x: 7875, y: 6600 } }] }
     ];
     const FARM_PLOTS = [{ x: 980, y: 1740, w: 300, h: 150, k: 'wheat' }, { x: 1330, y: 1740, w: 300, h: 150, k: 'carrot' }, { x: 980, y: 1960, w: 300, h: 150, k: 'cabbage' }, { x: 1330, y: 1960, w: 300, h: 150, k: 'pumpkin' }];
     const CRITTER_DEF = { cow: { sp: 24, sz: 1.0 }, sheep: { sp: 28, sz: 0.8 }, chicken: { sp: 42, sz: 0.55 } };
@@ -932,7 +988,8 @@
     // ===== Cổng dịch chuyển nối các vùng đất (đứng vào cổng ~1 giây) =====
     const PORTALS = [];
     [[[845, 700], [2030, 540], 1], [[845, 770], [5540, 620], 6], [[845, 840], [2030, 1450], 7], [[845, 910], [5540, 1900], 11], [[775, 930], [5540, 3600], 16],
-     [[450, 1560], [300, 2560], 12], [[3650, 2700], [2600, 3000], 15], [[845, 630], [9160, 2400], 17], [[845, 560], [11700, 2400], 18]].forEach(([a, b, req]) => {
+     [[450, 1560], [300, 2560], 12], [[3650, 2700], [2600, 3000], 15], [[845, 630], [9160, 2400], 17], [[1550, 2290], [260, 5900], 9], [[6550, 5900], [6950, 5900], 20],
+     [[845, 560], [11700, 2400], 18]].forEach(([a, b, req]) => {
       const i = PORTALS.length;
       PORTALS.push({ x: a[0], y: a[1], req, ch: 0, to: i + 1, label: '→ ' + zoneAt(b[0], b[1]).name, col: zoneAt(b[0], b[1]).mini });
       PORTALS.push({ x: b[0], y: b[1], req: 0, ch: 0, to: i, label: '→ ' + zoneAt(a[0], a[1]).name, col: zoneAt(a[0], a[1]).mini });
@@ -948,8 +1005,31 @@
       [[450, 940], [450, 1250], [520, 1520], [520, 1925], [1700, 1925]],
       [[1400, 1100], [1900, 1400], [3000, 1500], [3650, 2000], [5400, 2000], [6700, 2550]],
       [[3650, 2000], [3650, 2650]],
-      [[5400, 2000], [5800, 2250], [5800, 3500], [6700, 4000]]
+      [[5400, 2000], [5800, 2250], [5800, 3500], [6700, 4000]],
+      // ----- Đường mới: dẫn tới cổng & từng vùng -----
+      [[1200, 1925], [1500, 2100], [1550, 2290]],                              // 7  Nông Trại → cổng Rừng Nấm
+      [[300, 2560], [600, 3000], [950, 3300]],                                 // 8  Hầm Băng → boss
+      [[2600, 3000], [3200, 3300], [3650, 3450]],                              // 9  Ngục Hư Không → boss
+      [[9160, 2400], [9400, 3050], [10200, 3400]],                             // 10 Vùng Đất Chết → boss
+      [[11700, 2400], [12200, 2400]],                                          // 11 Long Giới → boss
+      [[260, 5900], [2250, 5900], [4500, 5900], [6550, 5900]],                 // 12 trục đường phía nam
+      [[1125, 5900], [1125, 6200]], [[3375, 5900], [3375, 6200]], [[5625, 5900], [5625, 6200]],   // 13-15 nhánh tới boss
+      [[6950, 5900], [7500, 5950], [7875, 6200]]                               // 16 Vực Thẳm → boss
     ];
+    const ROAD_LABELS = ['Đồng Cỏ Slime', 'Hang Gấu Chúa', 'Cánh Đồng Heo Rừng', 'Nông Trại Bình Yên', 'Đỉnh Rồng Lửa', 'Cổng Ngục Hư Không', 'Thánh Điện Seraphim',
+      'Cổng Rừng Nấm', 'Boss Fenrir', 'Boss Cerberus', 'Boss Satan', 'Boss Hắc Long', 'Cổng Vực Thẳm', 'Boss Rừng Nấm', 'Boss Sa Mạc', 'Boss Cổ Thành', 'Boss Vực Thẳm'];
+    // Mũi tên chỉ hướng dọc đường mòn (chạy từ điểm xuất phát tới đích) + biển chỉ đường ở cuối đường
+    const ROAD_ARROWS = [], ROAD_SIGNS = [];
+    ROADS.forEach((r, ri) => {
+      let acc = 110, k = 0;
+      for (let i = 0; i < r.length - 1; i++) {
+        const ax = r[i][0], ay = r[i][1], dx = r[i + 1][0] - ax, dy = r[i + 1][1] - ay, len = Math.hypot(dx, dy) || 1, ang = Math.atan2(dy, dx);
+        for (let d = acc; d < len - 60; d += 170) ROAD_ARROWS.push({ x: ax + dx * d / len, y: ay + dy * d / len, ang, k: k++ });
+        acc = ((acc - len) % 170 + 170) % 170 || 170;
+      }
+      const e = r[r.length - 1], p = r[r.length - 2], a = Math.atan2(e[1] - p[1], e[0] - p[0]);
+      ROAD_SIGNS.push({ x: e[0] + Math.cos(a) * 20, y: e[1] + Math.sin(a) * 20, ang: a, label: '➜ ' + ROAD_LABELS[ri] });
+    });
     // ===== Hồ nước (có ảnh phản chiếu) =====
     const LAKES = [
       { x: 1250, y: 230, rx: 200, ry: 85, tint: 'rgba(40,120,180,0.32)' },
@@ -958,7 +1038,10 @@
       { x: 1100, y: 1250, rx: 130, ry: 75, tint: 'rgba(40,120,180,0.32)' },
       { x: 2750, y: 2250, rx: 300, ry: 130, swamp: true, tint: 'rgba(40,110,90,0.4)' },
       { x: 4500, y: 2450, rx: 250, ry: 105, swamp: true, tint: 'rgba(40,110,90,0.4)' },
-      { x: 1250, y: 2245, rx: 170, ry: 65, tint: 'rgba(40,120,180,0.32)' }
+      { x: 1250, y: 2245, rx: 170, ry: 65, tint: 'rgba(40,120,180,0.32)' },
+      { x: 650, y: 6150, rx: 230, ry: 90, swamp: true, tint: 'rgba(90,60,120,0.40)' },
+      { x: 1650, y: 7150, rx: 190, ry: 80, swamp: true, tint: 'rgba(90,60,120,0.40)' },
+      { x: 3000, y: 7150, rx: 210, ry: 80, tint: 'rgba(40,150,190,0.38)' }
     ];
     const lakeNear = (x, y, pad) => LAKES.some((l) => ((x - l.x) / (l.rx + pad)) ** 2 + ((y - l.y) / (l.ry + pad)) ** 2 < 1);
     const ROAD_R = 115; // nửa bề rộng đường mòn (cũ: 50)
@@ -1165,6 +1248,7 @@
       level: 1, xp: 0, points: 0,
       stats: { str: 5, vit: 5, int: 5, agi: 5 },
       gold: 0, inv: [], equip: { weapon: 'wood_sword', armor: 'cloth_vest', charm: null },
+      hotbar: [null, null, null, null, null],
       hp: 1, mp: 1, maxHp: 1, maxMp: 1, smoothHp: 1, smoothMp: 1,
       atk: 1, def: 0, crit: 0, speed: 250, mpRegen: 1,
       poseIndex: 0, animTimer: 0, hitFlashTimer: 0, invulnTimer: 0,
@@ -1889,7 +1973,7 @@
           } else A.boss.g.gain.setTargetAtTime(0, t, 0.8);
         }
       }
-      const SURF = { village: 'dirt', meadow: 'grass', forest: 'grass', field: 'grass', rocky: 'stone', swamp: 'swamp', cave: 'stone', volcano: 'ash', farm: 'grass', sanctum: 'stone', frost: 'snow', void: 'void', deadland: 'ash', dragonrealm: 'void' };
+      const SURF = { village: 'dirt', meadow: 'grass', forest: 'grass', field: 'grass', rocky: 'stone', swamp: 'swamp', cave: 'stone', volcano: 'ash', farm: 'grass', sanctum: 'stone', frost: 'snow', void: 'void', deadland: 'ash', dragonrealm: 'void', mushroom: 'swamp', desert: 'dirt', ruins: 'stone', abyss: 'void' };
 
       /* ---------- API công khai ---------- */
       function unlock() {
@@ -1970,6 +2054,18 @@
       if (z >= ZOOM_MIN && z <= ZOOM_MAX) zoom = z;
       else if (Math.min(window.innerWidth, window.innerHeight) < 700) zoom = 1.6;
     } catch (err) { /* ignore */ }
+    // Zoom người dùng chọn (userZoom) và zoom thực tế (zoom). Mỗi vùng là một màn có kích thước cố định, nên zoom thực tế
+    // không bao giờ nhỏ hơn mức làm khung nhìn vừa khít vùng đó -> không còn viền đen quanh màn chơi.
+    let userZoom = zoom;
+    function zoomFloor() {
+      const z = ZONE_BY_ID[game.stage];
+      if (!z) return ZOOM_MIN;
+      return Math.max(ZOOM_MIN, STAGE_W / z.w, STAGE_H / z.h);
+    }
+    function syncZoom() {
+      const z = Math.max(userZoom, Math.ceil(zoomFloor() * 1000) / 1000);
+      if (z !== zoom) zoom = z;
+    }
     const viewW = () => STAGE_W / zoom;
     const viewH = () => STAGE_H / zoom;
 
@@ -1977,15 +2073,16 @@
       keys: Object.create(null),
       held: new Map(),
       joystick: { active: false, pointerId: null, dx: 0, dy: 0, cx: 160, cy: 560, radius: 100 },
+      // Cụm nút chiến đấu đã dồn sát quanh nút Vuốt (khe hở ~12px), bình máu/mana đặt cạnh cụm thay vì nằm xa phía trên
       buttons: {
         paw: { x: 1156, y: 596, r: 74, pressAnim: 0 },
-        s1: { x: 1016, y: 636, r: 50, pressAnim: 0 },
-        s2: { x: 1040, y: 508, r: 48, pressAnim: 0 },
-        s3: { x: 1166, y: 448, r: 48, pressAnim: 0 },
-        ult: { x: 906, y: 556, r: 44, pressAnim: 0 },
-        dodge: { x: 886, y: 650, r: 42, pressAnim: 0 },
-        potHp: { x: 1228, y: 340, r: 38, pressAnim: 0 },
-        potMp: { x: 1112, y: 348, r: 38, pressAnim: 0 }
+        s1: { x: 1027, y: 633, r: 48, pressAnim: 0 },
+        s2: { x: 1043, y: 528, r: 46, pressAnim: 0 },
+        s3: { x: 1127, y: 467, r: 46, pressAnim: 0 },
+        ult: { x: 950, y: 566, r: 42, pressAnim: 0 },
+        dodge: { x: 930, y: 658, r: 40, pressAnim: 0 },
+        potHp: { x: 1218, y: 470, r: 34, pressAnim: 0 },
+        potMp: { x: 1218, y: 390, r: 34, pressAnim: 0 }
       }
     };
 
@@ -2080,6 +2177,15 @@
         { x: 700, y: 930, w: 150, wall: '#e5d0a6', roof: '#7a4aa8', chimney: false },
         { x: 150, y: 2090, w: 200, wall: '#f3e6c4', roof: '#2f855a', chimney: true },
         { x: 640, y: 2110, w: 250, wall: '#b3452c', roof: '#5a2a1c', chimney: false },
+        // Làng mở rộng (phía đông)
+        { x: 980, y: 560, w: 180, wall: '#e8d3a8', roof: '#c2562f', chimney: true },
+        { x: 1250, y: 540, w: 200, wall: '#dcc7a0', roof: '#2f6f9f', chimney: true },
+        { x: 1530, y: 560, w: 170, wall: '#f0dfb8', roof: '#8a4fb0', chimney: false },
+        { x: 1720, y: 520, w: 160, wall: '#e0c293', roof: '#3f8a5a', chimney: true },
+        { x: 1000, y: 380, w: 160, wall: '#e5d0a6', roof: '#b3452c', chimney: false },
+        { x: 1380, y: 400, w: 190, wall: '#dcc7a0', roof: '#7a4aa8', chimney: true },
+        // Cổ Thành Đổ Nát (vùng mới)
+        ...[[4720, 6250, 190], [5180, 7060, 200], [6050, 6200, 180], [6360, 7040, 200], [4850, 6480, 170]].map(([x, y, w]) => ({ x, y, w, wall: '#57534e', roof: '#292524', chimney: false, ruin: true })),
         // Làng bị quỷ chiếm đóng (Vùng Đất Chết)
         ...[[9500, 1640, 190], [9880, 1500, 200], [10300, 1600, 180], [10700, 1500, 210], [9330, 2300, 200], [10950, 2250, 200], [9600, 2800, 190], [10000, 2900, 170], [10500, 2850, 200], [10880, 2750, 170]].map(([x, y, w]) => ({ x, y, w, wall: '#3a2528', roof: '#1d0f12', chimney: false, ruin: true }))
       ];
@@ -2094,7 +2200,7 @@
 
       for (let x = 30; x < WORLD_W; x += 78) {
         addTree(x + rng() * 20, 36 + rng() * 14, x > 9000 ? 'dead' : 'tree', 1.1 + rng() * 0.3, Math.floor(rng() * 3));
-        addTree(x + rng() * 20, WORLD_H - 14 - rng() * 12, x > 1900 ? 'obsidian' : 'tree', 1.1 + rng() * 0.3, Math.floor(rng() * 3));
+        addTree(x + rng() * 20, WORLD_H - 14 - rng() * 12, x < 2250 ? 'tree' : x < 4500 ? 'dead' : 'obsidian', 1.1 + rng() * 0.3, Math.floor(rng() * 3));
       }
       for (let y = 100; y < WORLD_H - 20; y += 78) {
         addTree(24 + rng() * 14, y + rng() * 20, 'tree', 1.1 + rng() * 0.3, Math.floor(rng() * 3));
@@ -2103,56 +2209,80 @@
 
       for (const z of ZONES) if (z.dungeon) {
         for (let x = z.x + 20; x < z.x + z.w; x += 64) addTree(x, z.y + 30, 'rock', 1.4, 0);
+        if (z.y + z.h < WORLD_H) for (let x = z.x + 20; x < z.x + z.w; x += 64) addTree(x, z.y + z.h - 30, 'rock', 1.4, 0);
         for (let y = z.y + 90; y < z.y + z.h; y += 64) { if (z.x > 0) addTree(z.x + 24, y, 'rock', 1.4, 1); addTree(z.x + z.w - 24, y, 'rock', 1.4, 2); }
       }
-      const density = { village: 0, meadow: 0.22, forest: 0.92, field: 0.12, rocky: 0.26, cave: 0.28, volcano: 0.25, swamp: 0.42, frost: 0.2, void: 0.18, deadland: 0.3, dragonrealm: 0.14 };
+      const density = { village: 0.12, meadow: 0.22, forest: 0.92, field: 0.12, rocky: 0.26, cave: 0.28, volcano: 0.25, swamp: 0.42, frost: 0.2, void: 0.18, deadland: 0.3, dragonrealm: 0.14, mushroom: 0.42, desert: 0.12, ruins: 0.2, abyss: 0.2 };
       const placed = [];
-      for (let i = 0; i < 8000; i++) {
+      for (let i = 0; i < 12600; i++) {
         const x = 90 + rng() * (WORLD_W - 180);
         const y = 110 + rng() * (WORLD_H - 220);
         const z = zoneAt(x, y);
         if (rng() > (density[z.id] || 0)) continue;
         if (z.boss && Math.hypot(x - z.boss.x, y - z.boss.y) < 340) continue;
-        if (z.id === 'deadland' && (Math.hypot(x - 10200, y - 2140) < 330 || world.houses.some((h) => h.ruin && x > h.x - 70 && x < h.x + h.w + 70 && y > h.y - 200 && y < h.y + 70))) continue;
+        if ((z.id === 'deadland' && Math.hypot(x - 10200, y - 2140) < 330) || ((z.id === 'deadland' || z.id === 'ruins') && world.houses.some((h) => h.ruin && x > h.x - 70 && x < h.x + h.w + 70 && y > h.y - 200 && y < h.y + 70))) continue;
         if (PORTALS.some((p) => Math.hypot(p.x - x, p.y - y) < 115) || roadDist(x, y) < ROAD_R + 30 || lakeNear(x, y, 55)) continue;
         if (Math.abs(y - 725) < 70 && x > 880 && x < 2400) continue;
+        if (z.id === 'village' && ((x > 120 && x < 860 && y > 600 && y < 960) || world.houses.some((h) => x > h.x - 100 && x < h.x + h.w + 100 && y > h.y - 230 && y < h.y + 100) || Math.hypot(x - world.well.x, y - world.well.y) < 140)) continue;
         if (Math.abs(x - 450) < 60 && (y < 520 || y > 940)) continue;
         if (placed.some((p) => Math.hypot(p.x - x, p.y - y) < 88)) continue;
         placed.push({ x, y });
         let kind = 'tree';
         if (z.id === 'volcano') kind = 'obsidian';
         else if (z.id === 'cave' || z.id === 'frost') kind = rng() < 0.65 ? 'rock' : 'dead';
-        else if (z.id === 'void' || z.id === 'dragonrealm') kind = 'obsidian';
+        else if (z.id === 'void' || z.id === 'dragonrealm' || z.id === 'abyss') kind = 'obsidian';
+        else if (z.id === 'mushroom') kind = rng() < 0.7 ? 'tree' : 'dead';
+        else if (z.id === 'desert') kind = rng() < 0.5 ? 'rock' : 'dead';
+        else if (z.id === 'ruins') kind = rng() < 0.8 ? 'rock' : 'dead';
         else if (z.id === 'deadland') kind = rng() < 0.75 ? 'dead' : 'rock';
         else if (z.id === 'swamp') kind = rng() < 0.6 ? 'dead' : 'tree';
         else if (z.id === 'rocky') kind = rng() < 0.55 ? 'rock' : 'tree';
         addTree(x, y, kind, 0.85 + rng() * 0.5, Math.floor(rng() * 3));
       }
 
-      for (let i = 0; i < 2800; i++) {
+      for (let i = 0; i < 4400; i++) {
         const gx = 50 + rng() * (WORLD_W - 100);
         const gy = 80 + rng() * (WORLD_H - 130);
         const z = zoneAt(gx, gy);
         if (roadDist(gx, gy) < ROAD_R + 12 || lakeNear(gx, gy, 24)) continue;
-        if (z.id === 'cave' || z.id === 'rocky' || z.id === 'volcano' || z.id === 'sanctum' || z.id === 'deadland' || z.dungeon) continue;
+        if (z.id === 'cave' || z.id === 'rocky' || z.id === 'volcano' || z.id === 'sanctum' || z.id === 'deadland' || z.id === 'desert' || z.id === 'ruins' || z.dungeon) continue;
         if (z.id === 'farm' && FARM_PLOTS.some((p) => gx > p.x - 30 && gx < p.x + p.w + 30 && gy > p.y - 30 && gy < p.y + p.h + 30)) continue;
         if (z.id === 'village' && gy > 680 && gy < 920 && gx > 160 && gx < 800) continue;
         world.grassTufts.push({
           x: gx, y: gy, h: 12 + rng() * 9, phase: rng() * PI2,
           hasFlower: rng() < 0.3,
           flowerCol: rng() < 0.55 ? '#ffffff' : '#fde047',
-          tint: z.id === 'forest' ? '#1e5c26' : z.id === 'field' ? '#658c28' : '#3a7d28'
+          tint: z.id === 'forest' ? '#1e5c26' : z.id === 'field' ? '#658c28' : z.id === 'mushroom' ? '#6d3a86' : '#3a7d28'
         });
       }
       for (const p of FARM_PLOTS) for (let cy = p.y + 24; cy < p.y + p.h - 8; cy += 34) for (let cx = p.x + 22; cx < p.x + p.w - 12; cx += 36) world.crops.push({ x: cx + (rng() - 0.5) * 4, y: cy, k: p.k, ph: rng() * PI2, gr: rng() < 0.5 ? 1 : rng(), w: 0 });
       const mk = (k, n, cx, cy, r) => { for (let i = 0; i < n; i++) { const a = rng() * PI2, rr = rng() * r; world.critters.push({ k, x: cx + Math.cos(a) * rr, y: cy + Math.sin(a) * rr, hx: cx, hy: cy, facing: rng() < 0.5 ? 1 : -1, state: 'idle', t: rng() * 3, ta: 0, sp: 0, stride: rng() * 6, head: 0, ph: rng() * PI2 }); } };
+      buildObstacleGrid();
       mk('cow', 3, 1760, 2160, 110); mk('sheep', 4, 1720, 1830, 110); mk('chicken', 7, 520, 1990, 120); mk('chicken', 3, 1000, 2260, 100);
     }
 
+    // Lưới không gian: mỗi ô chỉ chứa vật cản gần đó (thế giới đã lớn hơn ~58%)
+    const OB_CELL = 256, OB_PAD = 40;
+    let obGrid = null, obCols = 0;
+    function buildObstacleGrid() {
+      obCols = Math.ceil(WORLD_W / OB_CELL) + 1;
+      const rows = Math.ceil(WORLD_H / OB_CELL) + 1;
+      obGrid = new Array(obCols * rows);
+      for (const o of obstacles) {
+        const x0 = o.t === 'c' ? o.x - o.r : o.x, x1 = o.t === 'c' ? o.x + o.r : o.x + o.w;
+        const y0 = o.t === 'c' ? o.y - o.r : o.y, y1 = o.t === 'c' ? o.y + o.r : o.y + o.h;
+        const cx0 = Math.max(0, Math.floor((x0 - OB_PAD) / OB_CELL)), cx1 = Math.min(obCols - 1, Math.floor((x1 + OB_PAD) / OB_CELL));
+        const cy0 = Math.max(0, Math.floor((y0 - OB_PAD) / OB_CELL)), cy1 = Math.min(rows - 1, Math.floor((y1 + OB_PAD) / OB_CELL));
+        for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) { const k = cy * obCols + cx; (obGrid[k] || (obGrid[k] = [])).push(o); }
+      }
+    }
+    const NO_OBS = [];
     function resolveObstacles(e, rad, off) {
       const py = e.y + off;
       let fx = e.x, fy = py;
-      for (const o of obstacles) {
+      const gcx = clamp(Math.floor(fx / OB_CELL), 0, obCols - 1), gcy = clamp(Math.floor(fy / OB_CELL), 0, Math.ceil(WORLD_H / OB_CELL));
+      const cell = (obGrid && obGrid[gcy * obCols + gcx]) || NO_OBS;
+      for (const o of cell) {
         if (o.t === 'c') {
           const min = o.r + rad;
           const dx = fx - o.x;
@@ -2198,6 +2328,7 @@
       }
       if (player.inv.length + qty > INV_SIZE) return false;
       for (let i = 0; i < qty; i++) player.inv.push({ id, qty: 1 });
+      if (it.type === 'weapon') autoSlotWeapon(id);
       return true;
     }
     function countItem(id) {
@@ -2280,6 +2411,83 @@
       player.inv.push({ id, qty: 1 });
       player.equip[slot] = null;
       recalcStats();
+      markDirty();
+    }
+
+    // ===== THANH VŨ KHÍ NHANH (5 ô) =====
+    // Mỗi ô chỉ lưu "id vũ khí" (tham chiếu). Vũ khí thật vẫn nằm ở player.equip.weapon hoặc player.inv,
+    // nên không thể nhân đôi/mất đồ. sanitizeHotbar() dọn ô nào trỏ tới món đã bán/không còn sở hữu.
+    function ownsWeapon(id) {
+      return player.equip.weapon === id || player.inv.some((s) => s.id === id);
+    }
+    function sanitizeHotbar() {
+      if (!Array.isArray(player.hotbar) || player.hotbar.length !== HOT_N) {
+        const old = Array.isArray(player.hotbar) ? player.hotbar : [];
+        player.hotbar = Array.from({ length: HOT_N }, (_, i) => old[i] || null);
+      }
+      const hb = player.hotbar, seen = new Set();
+      let changed = false;
+      for (let i = 0; i < HOT_N; i++) {
+        const id = hb[i];
+        if (!id) continue;
+        const it = ITEMS[id];
+        if (!it || it.type !== 'weapon' || seen.has(id) || !ownsWeapon(id)) { hb[i] = null; changed = true; }
+        else seen.add(id);
+      }
+      // vũ khí đang cầm luôn có mặt trên thanh nếu còn ô trống
+      const eqId = player.equip.weapon;
+      if (eqId && ITEMS[eqId] && !seen.has(eqId)) {
+        const e = hb.indexOf(null);
+        if (e >= 0) { hb[e] = eqId; changed = true; }
+      }
+      if (changed) markDirty();
+      return changed;
+    }
+    function autoSlotWeapon(id) {
+      if (!Array.isArray(player.hotbar) || player.hotbar.includes(id)) return;
+      const e = player.hotbar.indexOf(null);
+      if (e >= 0) { player.hotbar[e] = id; markDirty(); }
+    }
+    function selectHotbar(i) {
+      if (game.isOver || ui.panel || i < 0 || i >= HOT_N) return;
+      sanitizeHotbar();
+      const id = player.hotbar[i];
+      if (!id) { showToast('Ô trống. Mở Túi đồ → chọn vũ khí → "Gắn vào thanh".', 2200); return; }
+      if (id === player.equip.weapon) return;
+      const idx = player.inv.findIndex((s) => s.id === id);
+      if (idx < 0) { sanitizeHotbar(); return; }
+      equipFromInv(idx); // tự kiểm tra cấp độ, hoán đổi vũ khí cũ về túi (không làm đầy túi)
+    }
+    function cycleHotbar(dir) {
+      if (game.isOver || ui.panel) return;
+      sanitizeHotbar();
+      const hb = player.hotbar;
+      let cur = hb.indexOf(player.equip.weapon);
+      if (cur < 0) cur = dir > 0 ? -1 : 0;
+      for (let step = 1; step <= HOT_N; step++) {
+        const i = (((cur + dir * step) % HOT_N) + HOT_N) % HOT_N;
+        const id = hb[i];
+        if (!id || id === player.equip.weapon || player.level < ITEMS[id].req) continue;
+        selectHotbar(i);
+        return;
+      }
+      showToast('Thanh vũ khí chưa có vũ khí khác để đổi.', 1800);
+    }
+    function toggleHotbar(id) {
+      if (!ITEMS[id] || ITEMS[id].type !== 'weapon' || !ownsWeapon(id)) return;
+      sanitizeHotbar();
+      const at = player.hotbar.indexOf(id);
+      if (at >= 0) {
+        if (id === player.equip.weapon) { showToast('Vũ khí đang cầm luôn nằm trên thanh.', 1800); return; }
+        player.hotbar[at] = null;
+        showToast(`Đã gỡ ${ITEMS[id].name} khỏi thanh.`, 1600);
+      } else {
+        let i = player.hotbar.indexOf(null);
+        if (i < 0) i = player.hotbar.findIndex((x) => x !== player.equip.weapon); // thay ô không phải vũ khí đang cầm
+        if (i < 0) return;
+        player.hotbar[i] = id;
+        showToast(`Đã gắn ${ITEMS[id].name} vào ô ${i + 1}.`, 1600);
+      }
       markDirty();
     }
 
@@ -2397,11 +2605,60 @@
       if (st && st.accepted) return questProgress(q) >= q.goal ? 'ready' : 'active';
       return player.level >= q.req ? 'available' : 'locked';
     }
+    // ===== Giọng nói Satan: hăm dọa khi người chơi nhận nhiệm vụ diệt hắn =====
+    const DEMON_SCRIPTS = [
+      ['Ha ha ha... lại thêm một con mèo ngu ngốc dám bén mảng tới đây!', 'Ngôi làng này giờ là của ta. Mọi kẻ cản đường đều biến thành tro bụi!', 'Cứ đến đi... ta sẽ nghiền nát xương ngươi, từng chiếc một!'],
+      ['Ngươi dám nhận lời thách đấu của Satan sao? Thật đáng thương...', 'Quân đoàn của ta sẽ xé xác ngươi trước khi ngươi chạm được vào ngai vàng!', 'Hãy run sợ đi, tên hiệp sĩ bé nhỏ. Địa ngục đang chờ ngươi!'],
+      ['Khặc khặc khặc... mùi sợ hãi của ngươi thơm quá!', 'Ta đã nuốt chửng hàng trăm dũng sĩ như ngươi rồi.', 'Đến đây mà chết đi, con mèo tội nghiệp!']
+    ];
+    const demonVoice = (() => {
+      const box = document.getElementById('demonSub'), lineEl = document.getElementById('demonLine');
+      const synth = window.speechSynthesis || null;
+      let voice = null, runId = 0, hideT = 0;
+      function pickVoice() {
+        if (!synth) return;
+        const vs = synth.getVoices() || [];
+        voice = vs.find((v) => /^vi/i.test(v.lang)) || null;
+      }
+      if (synth) { pickVoice(); if (synth.addEventListener) synth.addEventListener('voiceschanged', pickVoice); }
+      function growl(kind) { try { SFX.play('mob', null, null, { type: 'satan', kind, boss: true, gap: 0 }); } catch (e) { /* bỏ qua */ } }
+      function say(text) {
+        if (!synth || SFX.isMuted()) return;
+        const u = new SpeechSynthesisUtterance(text);
+        if (voice) u.voice = voice;
+        u.lang = voice ? voice.lang : 'vi-VN';
+        u.pitch = 0.05;   // giọng trầm sâu như quỷ
+        u.rate = 0.72;    // nói chậm, nặng nề
+        u.volume = 1;
+        synth.speak(u);
+      }
+      function play(script) {
+        const id = ++runId;
+        clearTimeout(hideT);
+        if (synth) synth.cancel();
+        let i = 0;
+        growl('roar');
+        const next = () => {
+          if (id !== runId) return;
+          if (i >= script.length) { hideT = setTimeout(() => box.classList.remove('show'), 1200); return; }
+          const text = script[i++];
+          lineEl.textContent = text;
+          box.classList.remove('show'); void box.offsetWidth; box.classList.add('show');
+          if (i === script.length) growl('aggro');
+          say(text);
+          setTimeout(next, 900 + text.length * 95);   // thời lượng ước tính để dòng phụ đề kế tiếp xuất hiện
+        };
+        setTimeout(next, 700);
+      }
+      return { threaten() { play(DEMON_SCRIPTS[Math.floor(Math.random() * DEMON_SCRIPTS.length)]); } };
+    })();
+
     function acceptQuest(q) {
       if (questState(q) !== 'available') return;
       game.quests[q.id] = { accepted: true, done: false, progress: 0 };
       SFX.play('questAccept');
       showToast(`Nhận nhiệm vụ: ${q.name}`);
+      if (q.id === 'q_satan') demonVoice.threaten();
       markDirty();
     }
     function turnInQuest(q) {
@@ -2448,7 +2705,7 @@
       try {
         localStorage.setItem(SAVE_KEY, JSON.stringify({
           v: 3, level: player.level, xp: player.xp, points: player.points, stats: player.stats,
-          gold: player.gold, inv: player.inv, equip: player.equip, quests: game.quests,
+          gold: player.gold, inv: player.inv, equip: player.equip, hotbar: player.hotbar, quests: game.quests,
           kills: game.kills, bossKills: game.bossKills, farmXp: player.farmXp || 0
         }));
         game.saveDirty = false;
@@ -2471,6 +2728,13 @@
           const id = d.equip && d.equip[slot];
           player.equip[slot] = id && ITEMS[id] && ITEMS[id].type === slot ? id : null;
         }
+        if (Array.isArray(d.hotbar)) {
+          player.hotbar = Array.from({ length: HOT_N }, (_, i) => { const id = d.hotbar[i]; return id && ITEMS[id] && ITEMS[id].type === 'weapon' ? id : null; });
+        } else { // save cũ chưa có thanh: tự điền từ vũ khí đang sở hữu
+          player.hotbar = new Array(HOT_N).fill(null);
+          [player.equip.weapon, ...player.inv.map((s) => s.id)].filter((id) => id && ITEMS[id] && ITEMS[id].type === 'weapon').forEach(autoSlotWeapon);
+        }
+        sanitizeHotbar();
         game.quests = d.quests && typeof d.quests === 'object' ? d.quests : {};
         game.kills = parseInt(d.kills, 10) || 0;
         game.bossKills = parseInt(d.bossKills, 10) || 0;
@@ -2485,7 +2749,9 @@
       player.gold = 60;
       player.inv = [];
       player.equip = { weapon: 'wood_sword', armor: 'cloth_vest', charm: null };
+      player.hotbar = new Array(HOT_N).fill(null);
       addItem('hp_potion', 3); addItem('mp_potion', 2);
+      sanitizeHotbar();
       game.quests = {}; game.kills = 0; game.bossKills = 0;
     }
 
@@ -3354,6 +3620,7 @@
      * ============================================================================
      */
     function updateCamera(dt, snap) {
+      syncZoom();
       const tx = stageCamX(player.x - viewW() / 2);
       const ty = stageCamY(player.y - viewH() / 2);
       if (snap) { cam.x = tx; cam.y = ty; }
@@ -3408,7 +3675,7 @@
 
       const zid = zoneAt(player.x, player.y).id;
       const k2 = Math.min(1, dt * 2.5);
-      DN.cave += ((zid === 'cave' || zid === 'frost' || zid === 'void' ? 1 : 0) - DN.cave) * k2;
+      DN.cave += ((zid === 'cave' || zid === 'frost' || zid === 'void' || zid === 'abyss' ? 1 : 0) - DN.cave) * k2;
       DN.volc += ((zid === 'volcano' || zid === 'deadland' ? 1 : 0) - DN.volc) * k2;
       const dapT = { forest: 1, meadow: 0.45, field: 0.4, village: 0.25 }[zid] || 0;
       DN.dapple += (dapT - DN.dapple) * k2;
@@ -3619,7 +3886,7 @@
       }
       // Đom đóm ban đêm
       const zid = zoneAt(player.x, player.y).id;
-      if (night > 0.25 && zid !== 'cave' && zid !== 'volcano' && zid !== 'deadland' && zid !== 'frost' && zid !== 'void') {
+      if (night > 0.25 && zid !== 'cave' && zid !== 'volcano' && zid !== 'deadland' && zid !== 'frost' && zid !== 'void' && zid !== 'abyss') {
         const ff = lightSprite('#d9f99d');
         for (let i = 0; i < Math.min(40, game.ambientMotes.length); i++) {
           const m = game.ambientMotes[i];
@@ -3710,10 +3977,13 @@
     }
 
     function setZoom(z) {
-      zoom = Math.round(clamp(z, ZOOM_MIN, ZOOM_MAX) * 20) / 20;
-      try { localStorage.setItem(ZOOM_KEY, String(zoom)); } catch (err) { /* ignore */ }
+      const before = zoom;
+      userZoom = Math.round(clamp(z, ZOOM_MIN, ZOOM_MAX) * 20) / 20;
+      try { localStorage.setItem(ZOOM_KEY, String(userZoom)); } catch (err) { /* ignore */ }
+      syncZoom();
       updateCamera(0, true);
-      showToast(`Thu phóng: ${Math.round(zoom * 100)}%`, 1200);
+      if (Math.abs(zoom - before) < 0.005) showToast(z < before ? 'Đã thu nhỏ tối đa cho khu vực này' : 'Đã phóng to tối đa', 1300);
+      else showToast(`Thu phóng: ${Math.round(zoom * 100)}%`, 1200);
     }
 
     // ===== Mô hình Hắc Long chính diện + cổng Long Giới (vẽ bằng canvas) =====
@@ -3947,7 +4217,7 @@ function drawPortal(g,t,o){
         ctx.save();
         BD.portal(ctx, game.time, { x: p.x, y: p.y, s: 0.4, open: lock ? 0.3 : 0.75 + k * 0.25 });
         ctx.restore();
-        TS(p.label + (lock ? ` (Lv ${p.req})` : ''), p.x, p.y - 232, 14, lock ? '#cbd5e1' : '#7dd3fc', 'center', 900);
+        queuePortalLabel(p, p.label + (lock ? ` (Lv ${p.req})` : ''), p.y - 232, 14, lock ? '#cbd5e1' : '#7dd3fc', 900);
         if (k > 0) { ctx.fillStyle = '#7dd3fc'; ctx.fillRect(p.x - 30, p.y + 14, 60 * k, 5); }
         return;
       }
@@ -3966,7 +4236,7 @@ function drawPortal(g,t,o){
       ctx.globalAlpha = 1; ctx.strokeStyle = c; ctx.lineWidth = 3;
       for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.ellipse(0, -46, 34 - i * 9, 52 - i * 12, 0, t * (2 + i) + i, t * (2 + i) + i + 2.2); ctx.stroke(); }
       ctx.restore();
-      TS(p.label + (lock ? ` (Lv ${p.req})` : ''), p.x, p.y - 122, 13, lock ? '#cbd5e1' : '#ffffff', 'center', 800);
+      queuePortalLabel(p, p.label + (lock ? ` (Lv ${p.req})` : ''), p.y - 122, 13, lock ? '#cbd5e1' : '#ffffff', 800);
       if (k > 0) { ctx.fillStyle = '#fde047'; ctx.fillRect(p.x - 30, p.y + 14, 60 * k, 5); }
     }
     function updateSimulation(dt) {
@@ -4389,12 +4659,12 @@ function drawPortal(g,t,o){
       for (let x = 200; x < 780; x += 52) { g.beginPath(); g.moveTo(x, 685); g.lineTo(x, 905); g.stroke(); }
       for (let y = 720; y < 910; y += 50) { g.beginPath(); g.moveTo(175, y); g.lineTo(785, y); g.stroke(); }
 
-      for (let i = 0; i < 4200; i++) {
+      for (let i = 0; i < 6600; i++) {
         const x = 40 + rng() * (WORLD_W - 80);
         const y = 90 + rng() * (WORLD_H - 150);
         const z = zoneAt(x, y);
         if (z.id === 'village' && y > 670 && y < 920 && x > 160 && x < 800) continue;
-        if (z.id === 'cave' || z.id === 'rocky' || z.id === 'volcano' || z.id === 'deadland' || z.dungeon) {
+        if (z.id === 'cave' || z.id === 'rocky' || z.id === 'volcano' || z.id === 'deadland' || z.id === 'desert' || z.id === 'ruins' || z.dungeon) {
           g.fillStyle = z.id === 'volcano' ? 'rgba(251, 146, 60, 0.25)' : z.id === 'deadland' ? 'rgba(239,68,68,0.28)' : 'rgba(30,30,40,0.32)';
           g.beginPath(); g.ellipse(x, y, 6 + rng() * 8, 3 + rng() * 4, 0, 0, PI2); g.fill();
         } else if (rng() < 0.72 && z.id !== 'village') {
@@ -4463,7 +4733,7 @@ function drawPortal(g,t,o){
       penta(10200, 2140, 300, 'rgba(239,68,68,0.9)', 'rgba(90,10,14,0.35)');
       penta(DB.x, DB.y, 250, 'rgba(255,90,60,0.95)', 'rgba(110,12,16,0.45)');
       for (let i = 0; i < 70; i++) {
-        const bx = 9100 + rng() * 2200, by = 120 + rng() * 4500;
+        const bx = 9100 + rng() * 2200, by = 120 + rng() * (WORLD_H - 300);
         g.fillStyle = 'rgba(226,220,200,0.85)'; g.strokeStyle = '#2a1a1a'; g.lineWidth = 2; g.beginPath(); g.ellipse(bx, by, 9, 8, 0, 0, PI2); g.fill(); g.stroke();
         g.fillStyle = '#1a0a0a'; for (const sx of [-3.5, 3.5]) { g.beginPath(); g.arc(bx + sx, by - 1, 2, 0, PI2); g.fill(); }
       }
@@ -4491,6 +4761,67 @@ function drawPortal(g,t,o){
         g.lineWidth = 4;
         for (let kk = 0; kk < 8; kk++) { const a = kk * Math.PI / 4; g.beginPath(); g.moveTo(Math.cos(a) * 60, Math.sin(a) * 60); g.lineTo(Math.cos(a) * 300, Math.sin(a) * 300); g.stroke(); }
         g.restore();
+      }
+
+      { // ===== Trang trí các vùng mới: nền, nấm phát sáng, đụn cát, tàn tích, vết nứt tím =====
+        const dr = mulberry32(31337);
+        const base = (id, c1, c2) => { const z = ZONE_BY_ID[id]; const gg = g.createLinearGradient(z.x, z.y, z.x, z.y + z.h); gg.addColorStop(0, c1); gg.addColorStop(1, c2); g.fillStyle = gg; g.fillRect(z.x, z.y, z.w, z.h); return z; };
+        { // Sa mạc
+          const z = base('desert', 'rgba(222,184,112,0.80)', 'rgba(204,160,88,0.86)');
+          for (let i = 0; i < 70; i++) {
+            const px = z.x + 60 + dr() * (z.w - 120), py = z.y + 80 + dr() * (z.h - 160), rr = 70 + dr() * 150;
+            g.fillStyle = 'rgba(238,208,142,0.55)'; g.beginPath(); g.ellipse(px, py, rr, rr * 0.32, 0, 0, PI2); g.fill();
+            g.strokeStyle = 'rgba(150,108,52,0.35)'; g.lineWidth = 3; g.beginPath(); g.ellipse(px, py + rr * 0.05, rr, rr * 0.32, 0, 0.15 * Math.PI, 0.85 * Math.PI); g.stroke();
+          }
+          g.strokeStyle = 'rgba(150,108,52,0.25)'; g.lineWidth = 2;
+          for (let i = 0; i < 90; i++) { const px = z.x + 40 + dr() * (z.w - 80), py = z.y + 40 + dr() * (z.h - 80), l = 30 + dr() * 60; g.beginPath(); g.moveTo(px, py); g.quadraticCurveTo(px + l * 0.5, py - 6, px + l, py); g.stroke(); }
+          for (let i = 0; i < 26; i++) { // xương khô
+            const bx = z.x + 80 + dr() * (z.w - 160), by = z.y + 80 + dr() * (z.h - 160);
+            g.strokeStyle = 'rgba(240,232,210,0.85)'; g.lineWidth = 5; g.lineCap = 'round'; g.beginPath(); g.moveTo(bx - 14, by - 3); g.lineTo(bx + 14, by + 3); g.stroke();
+            g.beginPath(); g.moveTo(bx - 10, by + 8); g.lineTo(bx + 12, by - 6); g.stroke();
+          }
+        }
+        { // Rừng nấm
+          const z = ZONE_BY_ID.mushroom;
+          const gg = g.createRadialGradient(z.x + z.w / 2, z.y + z.h / 2, 100, z.x + z.w / 2, z.y + z.h / 2, z.w * 0.75);
+          gg.addColorStop(0, 'rgba(70,36,96,0.0)'); gg.addColorStop(1, 'rgba(46,20,70,0.55)'); g.fillStyle = gg; g.fillRect(z.x, z.y, z.w, z.h);
+          const cols = [['#e879f9', '#f5d0fe'], ['#38bdf8', '#bae6fd'], ['#fb7185', '#fecdd3'], ['#a3e635', '#ecfccb']];
+          for (let i = 0; i < 150; i++) {
+            const mx = z.x + 60 + dr() * (z.w - 120), my = z.y + 70 + dr() * (z.h - 140);
+            if (Math.hypot(mx - z.boss.x, my - z.boss.y) < 300) continue;
+            const [c1, c2] = cols[Math.floor(dr() * cols.length)], sc = 0.7 + dr() * 1.0;
+            const glow = g.createRadialGradient(mx, my - 10 * sc, 2, mx, my - 10 * sc, 46 * sc); glow.addColorStop(0, c1 + '66'); glow.addColorStop(1, c1 + '00');
+            g.fillStyle = glow; g.beginPath(); g.arc(mx, my - 10 * sc, 46 * sc, 0, PI2); g.fill();
+            g.fillStyle = '#e7e0cf'; g.fillRect(mx - 3 * sc, my - 12 * sc, 6 * sc, 14 * sc);
+            g.fillStyle = c1; g.beginPath(); g.ellipse(mx, my - 12 * sc, 15 * sc, 10 * sc, 0, Math.PI, PI2); g.fill();
+            g.fillStyle = c2; for (const [ox, oy] of [[-6, -16], [3, -19], [8, -14]]) { g.beginPath(); g.arc(mx + ox * sc, my + oy * sc, 1.8 * sc, 0, PI2); g.fill(); }
+          }
+        }
+        { // Cổ thành đổ nát
+          const z = base('ruins', 'rgba(168,162,158,0.70)', 'rgba(120,113,108,0.78)');
+          g.strokeStyle = 'rgba(41,37,36,0.25)'; g.lineWidth = 2;
+          for (let x = z.x + 20; x < z.x + z.w; x += 90) { g.beginPath(); g.moveTo(x, z.y); g.lineTo(x, z.y + z.h); g.stroke(); }
+          for (let y = z.y + 20; y < z.y + z.h; y += 90) { g.beginPath(); g.moveTo(z.x, y); g.lineTo(z.x + z.w, y); g.stroke(); }
+          for (let i = 0; i < 60; i++) { const px = z.x + 40 + dr() * (z.w - 80), py = z.y + 40 + dr() * (z.h - 80); g.fillStyle = 'rgba(68,64,60,0.55)'; g.beginPath(); g.ellipse(px, py, 8 + dr() * 20, 4 + dr() * 9, dr() * 3, 0, PI2); g.fill(); }
+          for (let i = 0; i < 16; i++) { // cột đá gãy đổ bóng
+            const px = z.x + 120 + dr() * (z.w - 240), py = z.y + 120 + dr() * (z.h - 240);
+            if (Math.hypot(px - z.boss.x, py - z.boss.y) < 320) continue;
+            g.fillStyle = 'rgba(30,27,24,0.35)'; g.beginPath(); g.ellipse(px + 14, py + 8, 38, 12, 0, 0, PI2); g.fill();
+            g.fillStyle = '#a8a29e'; g.strokeStyle = '#44403c'; g.lineWidth = 3; g.fillRect(px - 16, py - 56, 32, 62); g.strokeRect(px - 16, py - 56, 32, 62);
+            g.fillStyle = '#d6d3d1'; g.fillRect(px - 20, py - 62, 40, 10); g.strokeRect(px - 20, py - 62, 40, 10);
+          }
+        }
+        { // Vực thẳm: nền tím đen, vết nứt phát sáng
+          const z = base('abyss', 'rgba(16,6,34,0.95)', 'rgba(8,3,20,0.97)');
+          for (let i = 0; i < 160; i++) { const px = z.x + dr() * z.w, py = z.y + dr() * z.h, pr = 30 + dr() * 90; g.fillStyle = dr() < 0.5 ? 'rgba(60,24,110,0.35)' : 'rgba(2,0,8,0.45)'; g.beginPath(); g.ellipse(px, py, pr, pr * 0.55, dr() * 3, 0, PI2); g.fill(); }
+          g.lineCap = 'round'; g.lineJoin = 'round';
+          for (let i = 0; i < 70; i++) {
+            let px = z.x + 60 + dr() * (z.w - 120), py = z.y + 80 + dr() * (z.h - 160); const pts = [[px, py]];
+            for (let k = 0; k < 6; k++) { px += (dr() - 0.5) * 120; py += (dr() - 0.3) * 90; pts.push([px, py]); }
+            g.beginPath(); pts.forEach((p, k) => (k ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])));
+            g.strokeStyle = 'rgba(168,85,247,0.2)'; g.lineWidth = 9; g.stroke(); g.strokeStyle = 'rgba(216,180,254,0.75)'; g.lineWidth = 2.2; g.stroke();
+          }
+        }
       }
       worldLayer = c;
       worldLayerBg = bg;
@@ -5651,6 +5982,10 @@ function drawPortal(g,t,o){
         : zone.id === 'void' ? 'rgba(169, 91, 220, 0.09)'
         : zone.id === 'sanctum' ? 'rgba(255, 231, 171, 0.085)'
         : zone.id === 'deadland' ? 'rgba(220, 38, 38, 0.11)'
+        : zone.id === 'desert' ? 'rgba(255, 190, 90, 0.07)'
+        : zone.id === 'mushroom' ? 'rgba(190, 110, 230, 0.075)'
+        : zone.id === 'ruins' ? 'rgba(200, 190, 170, 0.06)'
+        : zone.id === 'abyss' ? 'rgba(120, 60, 200, 0.10)'
         : 'rgba(255, 237, 190, 0.035)';
       ctx.fillStyle = tint;
       ctx.fillRect(0, 0, STAGE_W, STAGE_H);
@@ -5732,7 +6067,32 @@ function drawPortal(g,t,o){
         ctx.restore();
       }
     }
+    function drawRoadArrows(L, R, Tp, Bt) {
+      const t = game.time;
+      ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      for (const a of ROAD_ARROWS) {
+        if (a.x < L || a.x > R || a.y < Tp || a.y > Bt) continue;
+        const pulse = Math.max(0, Math.sin(t * 4 - a.k * 0.7)), al = 0.42 + 0.5 * pulse;
+        ctx.save(); ctx.translate(a.x, a.y); ctx.rotate(a.ang); ctx.scale(1 + pulse * 0.12, 1 + pulse * 0.12);
+        ctx.beginPath(); ctx.moveTo(-15, -20); ctx.lineTo(9, 0); ctx.lineTo(-15, 20);
+        ctx.strokeStyle = `rgba(70,45,15,${al * 0.75})`; ctx.lineWidth = 15; ctx.stroke();
+        ctx.strokeStyle = `rgba(255,248,214,${al})`; ctx.lineWidth = 8; ctx.stroke();
+        ctx.restore();
+      }
+      for (const sg of ROAD_SIGNS) {
+        if (sg.x < L - 120 || sg.x > R + 120 || sg.y < Tp || sg.y > Bt + 60) continue;
+        ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(sg.x, sg.y + 6, 22, 7, 0, 0, PI2); ctx.fill();
+        ctx.fillStyle = '#6b4a2b'; ctx.fillRect(sg.x - 5, sg.y - 70, 10, 76);
+        setFont(17, 800); const w = Math.ceil(ctx.measureText(sg.label).width) + 30;
+        ctx.fillStyle = '#c99a5b'; ctx.strokeStyle = '#4a2f18'; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.roundRect(sg.x - w / 2, sg.y - 118, w, 44, 10); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#3b2410'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(sg.label, sg.x, sg.y - 95);
+      }
+      ctx.restore();
+    }
+
     function renderWorld() {
+      portalLabels.clear();
       ctx.save();
       if (game.shakeTime > 0 && game.shakeMagnitude > 0) {
         ctx.translate((Math.random() - 0.5) * game.shakeMagnitude * 2, (Math.random() - 0.5) * game.shakeMagnitude * 2);
@@ -5752,6 +6112,7 @@ function drawPortal(g,t,o){
       for (const c of world.crops) if (c.x > L && c.x < R && c.y > Tp && c.y < Bt) { drawCrop(c); if (c.gr >= 1 && Math.sin(game.time * 3 + c.ph) > 0.8) TS('✦', c.x + 6, c.y - 30, 14, '#fde047'); }
       for (const c of world.critters) if (!(c.cd > 0) && c.x > L && c.x < R && c.y > Tp && c.y < Bt) TS('✦', c.x, c.y - 46 + Math.sin(game.time * 4 + c.ph) * 3, 16, '#fde047');
       drawTelegraphs();
+      drawRoadArrows(L, R, Tp, Bt);
 
       const list = [];
       for (const t of world.trees) if (t.x > L && t.x < R && t.y > Tp && t.y < Bt) list.push({ y: t.y, fn: () => drawTree(t) });
@@ -5785,6 +6146,46 @@ function drawPortal(g,t,o){
     function T(text, x, y, size = 18, color = '#f8fafc', align = 'left', weight = 700) {
       ctx.save(); setFont(size, weight); ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillStyle = color; ctx.fillText(text, x, y); ctx.restore();
     }
+    // ===== Tên cổng dịch chuyển: vẽ ở lớp màn hình, tự mờ khi lại gần nút/HUD và không bị cắt ở mép =====
+    const portalLabels = new Map();
+    function queuePortalLabel(p, text, wy, size, color, weight) { portalLabels.set(p, { text, wx: p.x, wy, size, color, weight }); }
+    function drawPortalLabels() {
+      if (!portalLabels.size) return;
+      layoutTopButtons();
+      const B = inputState.buttons, js = inputState.joystick, mr = miniRect();
+      const circles = Object.values(B).map((b) => [b.x, b.y, b.r + 6]);
+      circles.push([js.cx, js.cy, js.radius + 6]);
+      const menuX = Math.min(...topButtons.filter((b) => b.kind === 'menu').map((b) => b.x)) - 8;
+      const rects = [
+        [0, 0, 650, 132],
+        [menuX, 0, STAGE_W - menuX, mr.y + mr.h + 8 + HUD_BTN.toolS + 5 + 26 + 8]
+      ];
+      const fs = clamp(zoom, 1, 1.5), FADE = 40, MIN_A = 0.12, M = 10;
+      for (const L of portalLabels.values()) {
+        const size = L.size * fs;
+        ctx.save(); setFont(size, L.weight);
+        const w = ctx.measureText(L.text).width + 8, h = size + 8;
+        ctx.restore();
+        let sx = (L.wx - viewCx) * zoom; const sy = (L.wy - viewCy) * zoom;
+        if (sx < -w || sx > STAGE_W + w || sy < -h || sy > STAGE_H + h) continue;
+        sx = clamp(sx, w / 2 + M, STAGE_W - w / 2 - M);
+        const l = sx - w / 2, r = sx + w / 2, t = sy - h / 2, bt = sy + h / 2;
+        let gap = Infinity;
+        for (const [cx, cy, cr] of circles) {
+          const dx = Math.max(l - cx, 0, cx - r), dy = Math.max(t - cy, 0, cy - bt);
+          gap = Math.min(gap, Math.hypot(dx, dy) - cr);
+        }
+        for (const [rx, ry, rw, rh] of rects) {
+          const dx = Math.max(rx - r, 0, l - (rx + rw)), dy = Math.max(ry - bt, 0, t - (ry + rh));
+          gap = Math.min(gap, Math.hypot(dx, dy));
+        }
+        const alpha = clamp(MIN_A + (1 - MIN_A) * (gap / FADE), MIN_A, 1);
+        ctx.save(); ctx.globalAlpha = alpha;
+        TS(L.text, sx, sy, size, L.color, 'center', L.weight);
+        ctx.restore();
+      }
+    }
+
     function TS(text, x, y, size = 16, color = '#fff', align = 'center', weight = 800) {
       ctx.save(); setFont(size, weight); ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
       ctx.lineWidth = Math.max(3, size / 4.5); ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)'; ctx.strokeText(text, x, y);
@@ -5809,17 +6210,40 @@ function drawPortal(g,t,o){
       return lines;
     }
 
+    // ===== Nút HUD: gom gọn thành 2 cụm, tự neo theo mép phải màn hình thật =====
+    //  - Hàng menu (Nhân vật / Túi đồ / Nhiệm vụ / Rèn đồ): nằm ngay bên trái minimap
+    //  - Hàng tiện ích (zoom +/−, âm thanh, RTX, sách quái): nằm ngay dưới minimap
     const topButtons = [
-      { id: 'char', label: 'Nhân vật', x: 640, y: 14, w: 100, h: 50, fn: () => openPanel('char') },
-      { id: 'inv', label: 'Túi đồ', x: 746, y: 14, w: 84, h: 50, fn: () => openPanel('inv') },
-      { id: 'quest', label: 'Nhiệm vụ', x: 836, y: 14, w: 100, h: 50, fn: () => openPanel('quest') },
-      { id: 'craft', label: 'Rèn đồ', x: 942, y: 14, w: 96, h: 50, fn: () => openPanel('craft') },
-      { id: 'zin', label: '🔍 +', x: 1056, y: 118, w: 98, h: 52, fn: () => setZoom(zoom + 0.2) },
-      { id: 'zout', label: '🔍 −', x: 1164, y: 118, w: 100, h: 52, fn: () => setZoom(zoom - 0.2) },
-      { id: 'best', label: '📖 Sách Quái', x: 1056, y: 224, w: 98, h: 40, fn: () => openPanel('bestiary') },
-      { id: 'rtx', get label() { return RTX.on ? '✨ RTX bật' : 'RTX tắt'; }, x: 1056, y: 270, w: 98, h: 36, fn: () => setRTX(!RTX.on) },
-      { id: 'snd', get label() { return SFX.isMuted() ? '🔇' : '🔊'; }, x: 1056, y: 178, w: 38, h: 38, fn: () => SFX.toggleMute() }
+      { id: 'char', label: 'Nhân vật', kind: 'menu', fn: () => openPanel('char') },
+      { id: 'inv', label: 'Túi đồ', kind: 'menu', fn: () => openPanel('inv') },
+      { id: 'quest', label: 'Nhiệm vụ', kind: 'menu', fn: () => openPanel('quest') },
+      { id: 'craft', label: 'Rèn đồ', kind: 'menu', fn: () => openPanel('craft') },
+      { id: 'zin', label: '🔍+', kind: 'tool', fn: () => setZoom(zoom + 0.2) },
+      { id: 'zout', label: '🔍−', kind: 'tool', fn: () => setZoom(zoom - 0.2) },
+      { id: 'snd', get label() { return SFX.isMuted() ? '🔇' : '🔊'; }, kind: 'tool', fn: () => SFX.toggleMute() },
+      { id: 'rtx', label: 'RTX', kind: 'tool', get active() { return RTX.on; }, fn: () => setRTX(!RTX.on) },
+      { id: 'best', label: '📖', kind: 'tool', fn: () => openPanel('bestiary') }
     ];
+    const HUD_BTN = { menuH: 42, menuGap: 6, menuPad: 14, toolS: 40, toolGap: 4 };
+    function layoutTopButtons() {
+      const mr = miniRect();
+      // Hàng tiện ích dưới minimap: 5 nút vuông, canh đều theo bề rộng minimap
+      const tools = topButtons.filter((b) => b.kind === 'tool');
+      const gap = (mr.w - tools.length * HUD_BTN.toolS) / Math.max(1, tools.length - 1);
+      const ty = mr.y + mr.h + 8;
+      tools.forEach((b, i) => { b.x = Math.round(mr.x + i * (HUD_BTN.toolS + gap)); b.y = ty; b.w = HUD_BTN.toolS; b.h = HUD_BTN.toolS; });
+      // Hàng menu: dồn sát bên trái minimap, độ rộng theo chữ
+      const menus = topButtons.filter((b) => b.kind === 'menu');
+      ctx.save(); setFont(15, 800);
+      for (const b of menus) b.w = Math.ceil(ctx.measureText(b.label).width) + HUD_BTN.menuPad * 2;
+      ctx.restore();
+      let x = mr.x - 10;
+      for (let i = menus.length - 1; i >= 0; i--) {
+        const b = menus[i];
+        x -= b.w; b.x = Math.round(x); b.y = mr.y; b.h = HUD_BTN.menuH;
+        x -= HUD_BTN.menuGap;
+      }
+    }
 
     function drawHudOverlay() {
       const hudW = 360, hudH = 100, hx = 18, hy = 14;
@@ -5875,14 +6299,19 @@ function drawPortal(g,t,o){
         TS(`COMBO x${player.combo}`, 390, 120, 20, '#fb923c', 'left', 900);
       }
 
+      layoutTopButtons();
       for (const b of topButtons) {
-        RR(b.x, b.y, b.w, b.h, 14, 'rgba(22, 60, 40, 0.92)', '#86efac', 2.5);
-        T(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1, 17, '#ffffff', 'center', 800);
+        const on = b.kind === 'tool' && b.id === 'rtx' ? b.active : false;
+        RR(b.x, b.y, b.w, b.h, b.kind === 'menu' ? 12 : 11,
+          on ? 'rgba(180, 120, 10, 0.92)' : 'rgba(22, 60, 40, 0.92)', on ? '#fde047' : '#86efac', 2);
+        const fs = b.kind === 'menu' ? 15 : (b.id === 'rtx' ? 12 : 15);
+        T(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1, fs, on || b.id !== 'rtx' ? '#ffffff' : '#bbf7d0', 'center', 800);
       }
       {
-        const hh = Math.floor(DN.hour), mm = Math.floor((DN.hour % 1) * 60);
-        RR(1100, 184, 164, 30, 9, 'rgba(20, 30, 18, 0.82)', 'rgba(250, 204, 21, 0.6)', 2);
-        T(`${DN.daylight > 0.5 ? '☀' : '🌙'} ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`, 1182, 200, 14, '#fde68a', 'center', 800);
+        const mr = miniRect(), hh = Math.floor(DN.hour), mm = Math.floor((DN.hour % 1) * 60);
+        const cy = mr.y + mr.h + 8 + HUD_BTN.toolS + 5;
+        RR(mr.x, cy, mr.w, 26, 9, 'rgba(20, 30, 18, 0.82)', 'rgba(250, 204, 21, 0.6)', 2);
+        T(`${DN.daylight > 0.5 ? '☀' : '🌙'} ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`, mr.x + mr.w / 2, cy + 14, 14, '#fde68a', 'center', 800);
       }
       if (player.points > 0) {
         const b = topButtons[0];
@@ -6023,8 +6452,8 @@ function drawPortal(g,t,o){
     }
 
     function miniRect() { const w = 216; return { x: STAGE_W - w - 16, y: 14, w, h: Math.round(w * (WORLD_H / WORLD_W)) }; }
-    const MAP_ICON = { village: '🏠', meadow: '🌿', forest: '🌲', field: '🐗', rocky: '⛰️', swamp: '🐸', cave: '🕳️', volcano: '🌋', farm: '🌾', sanctum: '⛪', frost: '❄️', void: '🌌', deadland: '💀' };
-    const MAP_BOSS = { cave: '🐻', volcano: '🐉', sanctum: '👼', frost: '🐺', void: '🐕', deadland: '😈', dragonrealm: '🐲' };
+    const MAP_ICON = { village: '🏠', meadow: '🌿', forest: '🌲', field: '🐗', rocky: '⛰️', swamp: '🐸', cave: '🕳️', volcano: '🌋', farm: '🌾', sanctum: '⛪', frost: '❄️', void: '🌌', deadland: '💀', mushroom: '🍄', desert: '🏜️', ruins: '🏛️', abyss: '🕳️' };
+    const MAP_BOSS = { cave: '🐻', volcano: '🐉', sanctum: '👼', frost: '🐺', void: '🐕', deadland: '😈', dragonrealm: '🐲', mushroom: '🐻', desert: '🐉', ruins: '👼', abyss: '🐕' };
     // ===== Bản đồ thế giới (bấm vào bản đồ nhỏ để mở, ✕ / bấm ra ngoài / Esc / G để đóng) =====
     function drawWorldMap() {
       ui.hits = [];
@@ -6033,7 +6462,7 @@ function drawPortal(g,t,o){
       RR(px, py, pw, ph, 18, '#1e2c1d', '#eab308', 3);
       hit(0, 0, STAGE_W, STAGE_H, closePanel);
       hit(px, py, pw, ph, null);
-      const mw = pw - 40, mh = Math.round(mw * (WORLD_H / WORLD_W)), mx = px + 20, my = py + 70, sx = mw / WORLD_W, sy = mh / WORLD_H;
+      const mw = Math.round(Math.min(pw - 40, (ph - 150) * (WORLD_W / WORLD_H))), mh = Math.round(mw * (WORLD_H / WORLD_W)), mx = Math.round(px + (pw - mw) / 2), my = py + 70, sx = mw / WORLD_W, sy = mh / WORLD_H;
       const X = (wx) => mx + wx * sx, Y = (wy) => my + wy * sy, t = performance.now() / 1000;
       const cur = zoneAt(player.x, player.y), sel = ui.mapSel && ZONE_BY_ID[ui.mapSel], info = sel || cur;
       hit(mx, my, mw, mh, () => { const z = zoneAt((ui.clickX - mx) / sx, (ui.clickY - my) / sy); ui.mapSel = ui.mapSel === z.id ? null : z.id; });
@@ -6085,6 +6514,113 @@ function drawPortal(g,t,o){
       T('✕', cb.x + cb.w / 2, cb.y + cb.h / 2 + 1, 24, '#ffffff', 'center', 800);
       hit(cb.x, cb.y, cb.w, cb.h, closePanel);
     }
+
+    // ===== VẼ THANH VŨ KHÍ + BA LÔ =====
+    const hotLift = new Array(HOT_N).fill(0);
+    function hotbarLayout() {
+      const B = inputState.buttons, js = inputState.joystick;
+      const left = js.cx + js.radius + 12;
+      let right = STAGE_W;
+      for (const k of ['dodge', 's1', 'ult']) right = Math.min(right, B[k].x - B[k].r * 1.1 - 12);
+      const avail = right - left;
+      const UNITS = 7.1; // tổng bề rộng tính theo đơn vị ô
+      const s = Math.round(clamp(avail / UNITS, 32, 54));
+      const gap = Math.round(s * 0.15), p = Math.round(s * 0.2), ps = Math.round(s * 1.3);
+      const barW = p * 2 + HOT_N * s + (HOT_N - 1) * gap, barH = s + p * 2;
+      const total = barW + ps - p;
+      const x0 = Math.max(left, Math.min(STAGE_W / 2 - total / 2, right - total));
+      const barY = STAGE_H - inputState.insets.b - 10 - barH;
+      const slots = [];
+      for (let i = 0; i < HOT_N; i++) slots.push({ x: x0 + p + i * (s + gap), y: barY + p, w: s, h: s });
+      const pack = { x: x0 + barW - p, y: barY + barH / 2 - ps / 2, w: ps, h: ps };
+      return { s, bar: { x: x0, y: barY, w: barW, h: barH }, slots, pack };
+    }
+    function hotbarHit(px, py) {
+      if (game.isOver || ui.panel) return null;
+      const L = hotbarLayout(), pad = 4;
+      const inR = (r) => px >= r.x - pad && px <= r.x + r.w + pad && py >= r.y - pad - 6 && py <= r.y + r.h + pad;
+      if (inR(L.pack)) return { kind: 'pack' };
+      for (let i = 0; i < HOT_N; i++) if (inR(L.slots[i])) return { kind: 'slot', i };
+      return null;
+    }
+    function drawBackpackIcon(x, y, size) {
+      const sc = size / 100;
+      ctx.save();
+      ctx.translate(x, y); ctx.scale(sc, sc);
+      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      const D = '#3a2416';
+      const path = (d, fill, stroke, lw) => { const p = new Path2D(d); if (fill) { ctx.fillStyle = fill; ctx.fill(p); } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(p); } };
+      const rect = (rx, ry, w, h, r, fill) => { ctx.beginPath(); ctx.roundRect(rx, ry, w, h, r); ctx.fillStyle = fill; ctx.fill(); ctx.strokeStyle = D; ctx.lineWidth = 2.5; ctx.stroke(); };
+      path('M72 34Q92 30 90 60Q88 78 78 84', null, D, 10);
+      path('M72 34Q92 30 90 60Q88 78 78 84', null, '#a65f2b', 5.5);
+      ctx.lineWidth = 2.5; ctx.strokeStyle = D;
+      path('M24 46Q20 84 36 91Q50 95 66 91Q80 84 76 46Z', '#3f8c97', D, 2.5);
+      path('M38 24Q50 4 64 24', null, D, 8);
+      path('M38 24Q50 4 64 24', null, '#b8733a', 4);
+      rect(10, 60, 14, 22, 5, '#a65f2b'); rect(74, 58, 16, 26, 6, '#a65f2b');
+      path('M22 34Q24 20 50 20Q76 20 78 34L76 54Q50 60 24 54Z', '#b8733a', D, 2.5);
+      ctx.save(); ctx.setLineDash([3, 3]); path('M30 40Q50 44 70 40', null, '#f0c58a', 1.6); ctx.restore();
+      rect(45, 50, 10, 14, 2, '#8a4f22'); rect(46, 58, 8, 8, 1.5, '#c9ced6');
+      rect(28, 68, 34, 20, 6, '#a65f2b'); rect(42, 68, 7, 8, 1.5, '#c9ced6');
+      ctx.beginPath(); ctx.arc(83, 66, 2.2, 0, PI2); ctx.fillStyle = '#c9ced6'; ctx.fill(); ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.restore();
+    }
+    function drawHotbar() {
+      if (!player.hotbar) return;
+      sanitizeHotbar();
+      const L = hotbarLayout(), s = L.s, cur = player.equip.weapon;
+      ctx.save();
+      // khung thanh (nền xám xanh + viền vàng đồng)
+      const bg = ctx.createLinearGradient(0, L.bar.y, 0, L.bar.y + L.bar.h);
+      bg.addColorStop(0, '#343848'); bg.addColorStop(1, '#252935');
+      const gold = ctx.createLinearGradient(0, L.bar.y, 0, L.bar.y + L.bar.h);
+      gold.addColorStop(0, '#f6cd82'); gold.addColorStop(0.45, '#d29a46'); gold.addColorStop(1, '#a96d28');
+      ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 5;
+      RR(L.bar.x, L.bar.y, L.bar.w, L.bar.h, s * 0.26, bg, null);
+      ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+      RR(L.bar.x, L.bar.y, L.bar.w, L.bar.h, s * 0.26, null, gold, Math.max(3, s * 0.075));
+      for (let i = 0; i < HOT_N; i++) {
+        const r = L.slots[i], id = player.hotbar[i], it = id ? ITEMS[id] : null;
+        const sel = !!id && id === cur;
+        hotLift[i] += ((sel ? -5 : 0) - hotLift[i]) * 0.3;
+        const y = r.y + hotLift[i];
+        const wb = ctx.createLinearGradient(r.x, y, r.x + r.w, y + r.h);
+        if (sel) { wb.addColorStop(0, '#2c3a4c'); wb.addColorStop(1, '#4a6a82'); } else { wb.addColorStop(0, '#232c3a'); wb.addColorStop(1, '#375064'); }
+        ctx.save();
+        if (sel) { ctx.shadowColor = 'rgba(246,205,130,0.75)'; ctx.shadowBlur = 16; }
+        RR(r.x, y, r.w, r.h, s * 0.18, wb, sel ? '#f6cd82' : '#b9c1cb', sel ? 3 : 2.2);
+        ctx.restore();
+        if (it) {
+          const locked = player.level < it.req;
+          ctx.save();
+          RR(r.x + 3, y + 3, r.w - 6, r.h - 6, s * 0.14, null, RARITY_COLOR[it.rarity] || '#cbd5e1', 1.4);
+          if (locked) ctx.globalAlpha = 0.4;
+          drawItemIcon(id, r.x + r.w / 2, y + r.h / 2 + 1, s * 0.66);
+          ctx.restore();
+          const fs = Math.max(9, Math.round(s * 0.21));
+          if (it.stats && it.stats.atk) TS(String(it.stats.atk), r.x + r.w - 5, y + fs * 0.8 + 2, fs, '#ffe7ac', 'right', 800);
+          if (locked) TS('Lv' + it.req, r.x + r.w / 2, y + r.h - fs * 0.8, fs, '#fca5a5', 'center', 800);
+        } else {
+          T('+', r.x + r.w / 2, y + r.h / 2, Math.round(s * 0.4), 'rgba(255,255,255,0.14)', 'center', 700);
+        }
+      }
+      // nút ba lô
+      const pk = L.pack, pbg = ctx.createLinearGradient(0, pk.y, 0, pk.y + pk.h);
+      pbg.addColorStop(0, '#f7f7f9'); pbg.addColorStop(1, '#d6d8de');
+      ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 12; ctx.shadowOffsetY = 4;
+      RR(pk.x, pk.y, pk.w, pk.h, pk.w * 0.3, pbg, null);
+      ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+      const pg = ctx.createLinearGradient(0, pk.y, 0, pk.y + pk.h);
+      pg.addColorStop(0, '#f6cd82'); pg.addColorStop(0.45, '#d29a46'); pg.addColorStop(1, '#a96d28');
+      RR(pk.x, pk.y, pk.w, pk.h, pk.w * 0.3, null, pg, Math.max(3, pk.w * 0.09));
+      drawBackpackIcon(pk.x + pk.w * 0.11, pk.y + pk.w * 0.11, pk.w * 0.78);
+      // huy hiệu số ô túi (đỏ khi đầy)
+      const n = player.inv.length, full = n >= INV_SIZE, bw = Math.max(26, s * 0.62), bh = Math.max(15, s * 0.3);
+      RR(pk.x + pk.w - bw * 0.75, pk.y - bh * 0.35, bw, bh, bh / 2, full ? '#b91c1c' : '#1e293b', full ? '#fecaca' : '#f6cd82', 1.8);
+      T(`${n}/${INV_SIZE}`, pk.x + pk.w - bw * 0.75 + bw / 2, pk.y - bh * 0.35 + bh / 2 + 0.5, Math.max(9, Math.round(bh * 0.62)), '#fff', 'center', 800);
+      ctx.restore();
+    }
+
     function drawMinimap() {
       const { x: mx, y: my, w: mw, h: mh } = miniRect();
       ctx.save();
@@ -6388,6 +6924,7 @@ function drawPortal(g,t,o){
           RR(x, y, cell, cell, 9, sel ? '#2d442b' : '#1d2b1c', sel ? '#fde047' : it ? RARITY_COLOR[it.rarity] : '#2c3a2b', sel ? 2.5 : 1.5);
           if (s && it) {
             drawItemIcon(s.id, x + cell / 2, y + cell / 2 - 2, 34);
+            if (it.type === 'weapon' && player.hotbar.includes(s.id)) TS('★', x + 11, y + 12, 13, '#fde047', 'center', 800);
             if (s.qty > 1) TS(String(s.qty), x + cell - 7, y + cell - 9, 12, '#ffffff', 'right', 800);
             hit(x, y, cell, cell, () => { ui.selInv = ui.selInv === i ? -1 : i; });
           }
@@ -6404,6 +6941,12 @@ function drawPortal(g,t,o){
             RR(px + 716, iy + 4, 104, 36, 9, ok ? '#16a34a' : '#475569', ok ? '#86efac' : '#94a3b8', 2);
             T(ok ? 'Trang bị' : `Cần Lv${it.req}`, px + 768, iy + 22, 13, '#ffffff', 'center', 800);
             hit(px + 716, iy + 4, 104, 36, () => equipFromInv(ui.selInv));
+            if (it.type === 'weapon') {
+              const sid = selSlot.id, inBar = player.hotbar.includes(sid);
+              RR(px + 596, iy + 4, 112, 36, 9, inBar ? '#7c2d12' : '#a16207', inBar ? '#fdba74' : '#fde047', 2);
+              T(inBar ? 'Gỡ khỏi thanh' : 'Gắn vào thanh', px + 652, iy + 22, 13, '#ffffff', 'center', 800);
+              hit(px + 596, iy + 4, 112, 36, () => toggleHotbar(sid));
+            }
           } else if (it.type === 'potion') {
             RR(px + 716, iy + 4, 104, 36, 9, '#0284c7', '#7dd3fc', 2);
             T('Dùng', px + 768, iy + 22, 13, '#ffffff', 'center', 800);
@@ -6528,11 +7071,12 @@ function drawPortal(g,t,o){
         drawStageMask();
         drawLighting();
         drawRTX();
+        drawPortalLabels();
         { const fa = Math.max(Math.min(0.6, game.zoneFade || 0), game.fadeA || 0); if (fa > 0) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = fa; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height); ctx.restore(); } }
         drawHudOverlay();
         drawBossBar();
         drawMinimap();
-        if (!ui.panel && !game.isOver) drawControlsOverlay();
+        if (!ui.panel && !game.isOver) { drawControlsOverlay(); drawHotbar(); }
         if (ui.panel === 'map') drawWorldMap(); else if (ui.panel) drawPanel();
       } catch (err) {
         reportRuntimeError('Lỗi hiển thị khung hình', err);
@@ -6590,27 +7134,31 @@ function drawPortal(g,t,o){
         return;
       }
 
+      layoutTopButtons();
       for (const b of topButtons) {
-        if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) {
+        if (px >= b.x - 2 && px <= b.x + b.w + 2 && py >= b.y - 2 && py <= b.y + b.h + 2) {
           b.fn();
           return;
         }
       }
       { const mr = miniRect(); if (px >= mr.x && px <= mr.x + mr.w && py >= mr.y && py <= mr.y + mr.h) { ui.mapSel = null; openPanel('map'); return; } }
 
+      { const hb = hotbarHit(px, py);
+        if (hb) { SFX.play('ui'); if (hb.kind === 'pack') openPanel('inv'); else selectHotbar(hb.i); return; } }
+
       const B = inputState.buttons;
-      if (hitCircle(px, py, B.paw, 1.25)) {
+      if (hitCircle(px, py, B.paw, 1.08)) {
         inputState.held.set(e.pointerId, 'paw');
         if (!tryInteract()) performNormalAttack();
         return;
       }
-      if (hitCircle(px, py, B.dodge, 1.25)) { performDodge(); return; }
-      if (hitCircle(px, py, B.s1, 1.25)) { castSkill('s1'); return; }
-      if (hitCircle(px, py, B.s2, 1.25)) { castSkill('s2'); return; }
-      if (hitCircle(px, py, B.s3, 1.25)) { castSkill('s3'); return; }
-      if (hitCircle(px, py, B.ult, 1.25)) { castSkill('ult'); return; }
-      if (hitCircle(px, py, B.potHp, 1.25)) { quickPotion('hp'); return; }
-      if (hitCircle(px, py, B.potMp, 1.25)) { quickPotion('mp'); return; }
+      if (hitCircle(px, py, B.dodge, 1.1)) { performDodge(); return; }
+      if (hitCircle(px, py, B.s1, 1.1)) { castSkill('s1'); return; }
+      if (hitCircle(px, py, B.s2, 1.1)) { castSkill('s2'); return; }
+      if (hitCircle(px, py, B.s3, 1.1)) { castSkill('s3'); return; }
+      if (hitCircle(px, py, B.ult, 1.1)) { castSkill('ult'); return; }
+      if (hitCircle(px, py, B.potHp, 1.1)) { quickPotion('hp'); return; }
+      if (hitCircle(px, py, B.potMp, 1.1)) { quickPotion('mp'); return; }
 
       const js = inputState.joystick;
       if (!js.active && px < STAGE_W * 0.56 && py > 120) {
@@ -6684,6 +7232,9 @@ function drawPortal(g,t,o){
       else if (e.code === 'KeyB' || e.code === 'Tab') { e.preventDefault(); openPanel('inv'); }
       else if (e.code === 'KeyC') openPanel('char');
       else if (e.code === 'KeyP') openPanel('bestiary');
+      else if (e.code === 'KeyX') cycleHotbar(1);
+      else if (e.code === 'KeyZ') cycleHotbar(-1);
+      else if (/^Numpad[1-5]$/.test(e.code)) selectHotbar(parseInt(e.code.slice(6), 10) - 1);
     });
 
     window.addEventListener('keyup', (e) => {
@@ -6702,13 +7253,42 @@ function drawPortal(g,t,o){
      */
     let lastFrameTime = 0;
 
+    // ===== Màn hình mở đầu: bấm để vào game, thế giới từ từ hiện ra =====
+    let titleActive = true;
+    (function setupTitle() {
+      const ts = document.getElementById('titleScreen'), shell = document.getElementById('appShell');
+      const btn = document.getElementById('titleStartBtn'), hint = document.getElementById('titleHint');
+      try { if (localStorage.getItem(SAVE_KEY)) { btn.textContent = '▶ Tiếp Tục Hành Trình'; hint.textContent = 'Tiến trình đã lưu sẽ được tải • Chạm hoặc nhấn Enter'; } } catch (e) { /* bỏ qua */ }
+      for (let i = 0; i < 26; i++) {
+        const f = document.createElement('span'); f.className = 'ts-fly';
+        const sz = 3 + Math.random() * 4;
+        f.style.cssText = `left:${Math.random() * 100}%;top:${50 + Math.random() * 50}%;width:${sz}px;height:${sz}px;--dx:${(Math.random() - 0.5) * 160}px;animation-duration:${6 + Math.random() * 7}s;animation-delay:${-Math.random() * 10}s`;
+        ts.appendChild(f);
+      }
+      let started = false;
+      function start() {
+        if (started) return; started = true;
+        titleActive = false;
+        lastFrameTime = 0;
+        try { SFX.play && SFX.play('ui'); } catch (e) { /* âm thanh có thể chưa sẵn sàng */ }
+        ts.classList.add('leaving');
+        void shell.offsetWidth;
+        shell.classList.remove('pre');   // transition opacity 0 → 1 trong 2.4 giây
+        setTimeout(() => ts.remove(), 1400);
+        window.removeEventListener('keydown', onKey);
+      }
+      function onKey(e) { if (e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); start(); } }
+      ts.addEventListener('pointerdown', start);
+      window.addEventListener('keydown', onKey);
+    })();
+
     function mainLoop(now) {
       try {
         if (!lastFrameTime) lastFrameTime = now;
         const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
         lastFrameTime = now;
 
-        updateSimulation(dt);
+        if (!titleActive) updateSimulation(dt);
         renderScene();
       } catch (err) {
         reportRuntimeError('Lỗi vòng lặp game', err);
