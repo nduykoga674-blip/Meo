@@ -357,6 +357,8 @@
         if (typeof lightCv !== 'undefined') { lightCv.width = STAGE_W; lightCv.height = STAGE_H; }
       }
       anchorControls();
+      // Kích thước khung đổi -> tính lại zoom tối thiểu và đặt camera vào đúng chỗ
+      try { if (game.stage) updateCamera(0, true); } catch (_) { /* chưa khởi tạo xong */ }
     }
 
     forceLandscapeBtn.addEventListener('click', () => {
@@ -1056,15 +1058,28 @@
       return m;
     }
     // ===== Đổi màn: mỗi vùng là một màn riêng. Đi theo đường mòn tới mép vùng sẽ tối màn rồi sang vùng mới =====
+    // Khung nhìn của một màn: vùng nhỏ được nới rộng (ra các vùng lân cận) tới cỡ bản đồ lớn để camera luôn đi theo nhân vật
+    const STAGE_MIN_W = 3600, STAGE_MIN_H = 1700;
+    const _stageRectCache = {};
+    function stageRect(z) {
+      let r = _stageRectCache[z.id];
+      if (r) return r;
+      const w = WORLD_W, h = WORLD_H; // liền nhau: mọi vùng dùng chung một khung bản đồ
+      const x = clamp(z.x + z.w / 2 - w / 2, 0, WORLD_W - w), y = clamp(z.y + z.h / 2 - h / 2, 0, WORLD_H - h);
+      r = _stageRectCache[z.id] = { x, y, w, h };
+      return r;
+    }
     const inRect = (z, x, y) => x >= z.x && x < z.x + z.w && y >= z.y && y < z.y + z.h;
     function stageCamX(v) {
-      const z = ZONE_BY_ID[game.stage], vw = viewW();
-      if (!z) return clamp(v, 0, WORLD_W - vw);
+      const z0 = ZONE_BY_ID[game.stage], vw = viewW();
+      if (!z0) return clamp(v, 0, WORLD_W - vw);
+      const z = stageRect(z0);
       return z.w <= vw ? z.x + z.w / 2 - vw / 2 : clamp(v, z.x, z.x + z.w - vw);
     }
     function stageCamY(v) {
-      const z = ZONE_BY_ID[game.stage], vh = viewH();
-      if (!z) return clamp(v, 0, WORLD_H - vh);
+      const z0 = ZONE_BY_ID[game.stage], vh = viewH();
+      if (!z0) return clamp(v, 0, WORLD_H - vh);
+      const z = stageRect(z0);
       return z.h <= vh ? z.y + z.h / 2 - vh / 2 : clamp(v, z.y, z.y + z.h - vh);
     }
     // Cửa ải: nơi đường mòn cắt qua ranh giới hai vùng
@@ -2058,8 +2073,9 @@
     // không bao giờ nhỏ hơn mức làm khung nhìn vừa khít vùng đó -> không còn viền đen quanh màn chơi.
     let userZoom = zoom;
     function zoomFloor() {
-      const z = ZONE_BY_ID[game.stage];
-      if (!z) return ZOOM_MIN;
+      const z0 = ZONE_BY_ID[game.stage];
+      if (!z0) return ZOOM_MIN;
+      const z = stageRect(z0);
       return Math.max(ZOOM_MIN, STAGE_W / z.w, STAGE_H / z.h);
     }
     function syncZoom() {
@@ -3625,9 +3641,15 @@
       const ty = stageCamY(player.y - viewH() / 2);
       if (snap) { cam.x = tx; cam.y = ty; }
       else {
-        const k = Math.min(1, dt * 8.5);
-        cam.x += (tx - cam.x) * k;
-        cam.y += (ty - cam.y) * k;
+        // Làm mượt độc lập tốc độ khung hình; nếu lệch quá xa (dịch chuyển, đổi vùng, đổi zoom) thì bám ngay
+        if (Math.abs(tx - cam.x) > viewW() * 0.6 || Math.abs(ty - cam.y) > viewH() * 0.6) { cam.x = tx; cam.y = ty; }
+        else {
+          const k = 1 - Math.exp(-dt * 16);
+          cam.x += (tx - cam.x) * k;
+          cam.y += (ty - cam.y) * k;
+        }
+        // Luôn giữ camera trong khung của vùng hiện tại (kể cả khi zoom/kích thước màn hình vừa đổi)
+        cam.x = stageCamX(cam.x); cam.y = stageCamY(cam.y);
       }
     }
 
@@ -3978,11 +4000,12 @@
 
     function setZoom(z) {
       const before = zoom;
+      const wanted = z;
       userZoom = Math.round(clamp(z, ZOOM_MIN, ZOOM_MAX) * 20) / 20;
       try { localStorage.setItem(ZOOM_KEY, String(userZoom)); } catch (err) { /* ignore */ }
       syncZoom();
       updateCamera(0, true);
-      if (Math.abs(zoom - before) < 0.005) showToast(z < before ? 'Đã thu nhỏ tối đa cho khu vực này' : 'Đã phóng to tối đa', 1300);
+      if (Math.abs(zoom - before) < 0.005) showToast(wanted < before ? 'Đã thu nhỏ tối đa cho khu vực này' : 'Đã phóng to tối đa', 1300);
       else showToast(`Thu phóng: ${Math.round(zoom * 100)}%`, 1200);
     }
 
@@ -4261,15 +4284,15 @@ function drawPortal(g,t,o){
       if (game.trans) {
         const tr = game.trans; tr.t += dt;
         if (tr.phase === 'out') {
-          game.fadeA = Math.min(1, tr.t / 0.28);
-          if (tr.t >= 0.28) {
+          game.fadeA = 0;
+          if (tr.t >= 0) {
             player.x = tr.x; player.y = tr.y; player.dash = null; player.lungeVx = 0; player.lungeVy = 0;
             game.stage = tr.zoneId; tr.phase = 'in'; tr.t = 0;
             updateCamera(0, true);
           }
         } else {
-          game.fadeA = Math.max(0, 1 - tr.t / 0.4);
-          if (tr.t >= 0.4) { game.trans = null; game.fadeA = 0; }
+          game.fadeA = 0;
+          if (tr.t >= 0) { game.trans = null; game.fadeA = 0; }
         }
       }
       SFX.update(dt);
@@ -4367,19 +4390,9 @@ function drawPortal(g,t,o){
         player.y += (player.vy + player.lungeVy + dvy) * dt;
       }
       if (!game.trans) {
+        // Không còn tường vô hình giữa các vùng: đi tự do, tự đổi màn khi sang vùng mới
         const sz = ZONE_BY_ID[game.stage];
-        if (!inRect(sz, player.x, player.y)) {
-          const nz = zoneAt(player.x, player.y);
-          if (!inRect(sz, prevPX, prevPY)) {
-            // dịch chuyển / hồi sinh: sang màn mới ngay
-            game.stage = nz.id; game.zoneFade = 0.9; updateCamera(0, true);
-          } else if (nz.id !== sz.id && roadDist(player.x, player.y) < ROAD_R) {
-            // đi qua cửa ải bằng đường mòn: tối màn rồi sang vùng mới
-            game.trans = { phase: 'out', t: 0, zoneId: nz.id, x: clamp(player.x, nz.x + 140, nz.x + nz.w - 140), y: clamp(player.y, nz.y + 140, nz.y + nz.h - 140) };
-          } else if (inRect(sz, player.x, prevPY)) player.y = prevPY;
-          else if (inRect(sz, prevPX, player.y)) player.x = prevPX;
-          else { player.x = prevPX; player.y = prevPY; }
-        }
+        if (!inRect(sz, player.x, player.y)) game.stage = zoneAt(player.x, player.y).id;
       }
       player.x = clamp(player.x, PLAY_BOUNDS.minX, PLAY_BOUNDS.maxX);
       player.y = clamp(player.y, PLAY_BOUNDS.minY, PLAY_BOUNDS.maxY);
@@ -4632,7 +4645,7 @@ function drawPortal(g,t,o){
       { // ===== Cửa ải đổi màn: vạch kẻ ngang đường + tên vùng phía bên kia =====
         g.save();
         g.font = '700 22px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
-        for (const gt of GATES) {
+        for (const gt of []) {
           const nx = -gt.dy, ny = gt.dx;
           for (const side of [-1, 1]) {
             const ox = gt.x + gt.dx * side * 26, oy = gt.y + gt.dy * side * 26;
@@ -6099,8 +6112,8 @@ function drawPortal(g,t,o){
       }
       ensureWorldLayer();
       const vw = viewW(), vh = viewH();
-      const cx = stageCamX(Math.round(cam.x * zoom) / zoom);
-      const cy = stageCamY(Math.round(cam.y * zoom) / zoom);
+      const cx = stageCamX(cam.x);
+      const cy = stageCamY(cam.y);
       ctx.scale(zoom, zoom);
       ctx.save(); ctx.translate(-cx, -cy); ctx.fillStyle = bgPattern; ctx.fillRect(cx, cy, vw, vh); ctx.restore();
       ctx.drawImage(worldLayer, cx * WL_S, cy * WL_S, vw * WL_S, vh * WL_S, 0, 0, vw, vh);
@@ -6112,15 +6125,14 @@ function drawPortal(g,t,o){
       for (const c of world.crops) if (c.x > L && c.x < R && c.y > Tp && c.y < Bt) { drawCrop(c); if (c.gr >= 1 && Math.sin(game.time * 3 + c.ph) > 0.8) TS('✦', c.x + 6, c.y - 30, 14, '#fde047'); }
       for (const c of world.critters) if (!(c.cd > 0) && c.x > L && c.x < R && c.y > Tp && c.y < Bt) TS('✦', c.x, c.y - 46 + Math.sin(game.time * 4 + c.ph) * 3, 16, '#fde047');
       drawTelegraphs();
-      drawRoadArrows(L, R, Tp, Bt);
 
       const list = [];
       for (const t of world.trees) if (t.x > L && t.x < R && t.y > Tp && t.y < Bt) list.push({ y: t.y, fn: () => drawTree(t) });
       for (const h of world.houses) if (h.x + h.w > L && h.x < R && h.y > Tp && h.y < Bt) list.push({ y: h.y, fn: () => drawHouse(h) });
       list.push({ y: world.well.y, fn: drawWell });
       for (const p of PORTALS) if (p.x > L && p.x < R && p.y > Tp && p.y < Bt + 120) list.push({ y: p.y, fn: () => drawPortal(p) });
-      for (const n of NPCS) list.push({ y: n.y + 40, fn: () => drawNpc(n) });
-      for (const e of game.enemies) if (e.x > L && e.x < R && e.y > Tp && e.y < Bt) list.push({ y: e.y + e.h * 0.35, fn: () => drawEnemyEntity(e) });
+      for (const n of NPCS) list.push({ y: n.y + 40, fn: visScaled(n.x, n.y + 40, VIS_NPC, () => drawNpc(n)) });
+      for (const e of game.enemies) if (e.x > L && e.x < R && e.y > Tp && e.y < Bt) list.push({ y: e.y + e.h * 0.35, fn: visScaled(e.x, e.y + e.h * 0.4, e.d.boss ? VIS_BOSS : VIS_MOB, () => drawEnemyEntity(e)) });
       for (const c of world.critters) if (c.x > L && c.x < R && c.y > Tp && c.y < Bt) list.push({ y: c.y, fn: () => drawCritter(c) });
       list.push({ y: player.y + 36, fn: drawCatEntity });
       list.sort((a, b) => a.y - b.y);
@@ -6131,10 +6143,13 @@ function drawPortal(g,t,o){
       for (const it of list) it.fn();
 
       drawLakeReflections(cx, cy, vw, vh);
+      drawZoneFog(cx, cy, vw, vh);
+      drawAmbient(cx, cy, vw, vh);
       drawVfxAndPopups();
       ctx.restore();
       drawSunlightAtmosphere();
       drawFantasyOverlay();
+      drawVignette();
     }
 
     /**
@@ -6218,8 +6233,8 @@ function drawPortal(g,t,o){
       { id: 'inv', label: 'Túi đồ', kind: 'menu', fn: () => openPanel('inv') },
       { id: 'quest', label: 'Nhiệm vụ', kind: 'menu', fn: () => openPanel('quest') },
       { id: 'craft', label: 'Rèn đồ', kind: 'menu', fn: () => openPanel('craft') },
-      { id: 'zin', label: '🔍+', kind: 'tool', fn: () => setZoom(zoom + 0.2) },
-      { id: 'zout', label: '🔍−', kind: 'tool', fn: () => setZoom(zoom - 0.2) },
+      { id: 'zin', label: '🔍+', kind: 'tool', fn: () => setZoom(userZoom + 0.2) },
+      { id: 'zout', label: '🔍−', kind: 'tool', fn: () => setZoom(userZoom - 0.2) },
       { id: 'snd', get label() { return SFX.isMuted() ? '🔇' : '🔊'; }, kind: 'tool', fn: () => SFX.toggleMute() },
       { id: 'rtx', label: 'RTX', kind: 'tool', get active() { return RTX.on; }, fn: () => setRTX(!RTX.on) },
       { id: 'best', label: '📖', kind: 'tool', fn: () => openPanel('bestiary') }
@@ -7054,8 +7069,9 @@ function drawPortal(g,t,o){
      * ============================================================================
      */
     function drawStageMask() {
-      const z = ZONE_BY_ID[game.stage];
-      if (!z) return;
+      const z0 = ZONE_BY_ID[game.stage];
+      if (!z0) return;
+      const z = stageRect(z0);
       const x0 = (z.x - viewCx) * zoom, y0 = (z.y - viewCy) * zoom, x1 = (z.x + z.w - viewCx) * zoom, y1 = (z.y + z.h - viewCy) * zoom;
       ctx.fillStyle = '#05060a';
       if (y0 > 0) ctx.fillRect(0, 0, STAGE_W, y0);
@@ -7063,6 +7079,56 @@ function drawPortal(g,t,o){
       if (x0 > 0) ctx.fillRect(0, 0, x0, STAGE_H);
       if (x1 < STAGE_W) ctx.fillRect(x1, 0, STAGE_W - x1, STAGE_H);
     }
+    // Hạt khí quyển theo vùng: tàn lửa, tuyết, cát, bào tử, đom đóm...
+    const AMB = {
+      deadland: { c: '255,120,60', n: 70, vx: 18, vy: -38, s: 2.2 }, volcano: { c: '255,140,50', n: 60, vx: 14, vy: -45, s: 2.2 },
+      frost: { c: '235,245,255', n: 100, vx: -22, vy: 58, s: 2.3 }, desert: { c: '235,200,130', n: 80, vx: 120, vy: 8, s: 1.6 },
+      mushroom: { c: '190,242,100', n: 50, vx: 6, vy: -14, s: 2.4 }, swamp: { c: '220,255,140', n: 36, vx: 8, vy: -6, s: 2.6 },
+      void: { c: '200,120,255', n: 55, vx: 10, vy: -20, s: 2.2 }, abyss: { c: '170,110,235', n: 55, vx: 10, vy: -24, s: 2.2 },
+      dragonrealm: { c: '120,170,255', n: 55, vx: 16, vy: -26, s: 2.2 }, ruins: { c: '200,190,170', n: 45, vx: 40, vy: 6, s: 1.5 },
+      forest: { c: '255,250,200', n: 30, vx: 10, vy: 8, s: 1.6 }, meadow: { c: '255,250,220', n: 26, vx: 12, vy: 6, s: 1.5 }
+    };
+    function drawAmbient(cx, cy, vw, vh) {
+      const cfg = AMB[zoneAt(player.x, player.y).id]; if (!cfg) return;
+      const t = game.time;
+      ctx.save();
+      for (let i = 0; i < cfg.n; i++) {
+        const a = Math.sin(i * 12.9898) * 43758.5453, b = Math.sin(i * 78.233) * 12345.678, r1 = a - Math.floor(a), r2 = b - Math.floor(b);
+        const x = cx + ((r1 * vw + t * cfg.vx * (0.6 + r2 * 0.8)) % vw + vw) % vw + Math.sin(t * 1.3 + i) * 8;
+        const y = cy + ((r2 * vh + t * cfg.vy * (0.6 + r1 * 0.8)) % vh + vh) % vh;
+        ctx.fillStyle = `rgba(${cfg.c},${0.3 + 0.45 * r2})`;
+        ctx.beginPath(); ctx.arc(x, y, cfg.s * (0.5 + r1), 0, PI2); ctx.fill();
+      }
+      ctx.restore();
+    }
+    function drawVignette() {
+      const g = ctx.createRadialGradient(STAGE_W / 2, STAGE_H / 2, Math.min(STAGE_W, STAGE_H) * 0.45, STAGE_W / 2, STAGE_H / 2, Math.hypot(STAGE_W, STAGE_H) * 0.6);
+      g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.38)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, STAGE_W, STAGE_H);
+    }
+    const FOG_COL = { deadland: '210,90,90', dragonrealm: '110,150,235', abyss: '170,110,235' };
+    function drawZoneFog(cx, cy, vw, vh) {
+      const t = game.time, step = 420;
+      for (const id in FOG_COL) {
+        const z = ZONE_BY_ID[id];
+        if (!z || z.x > cx + vw || z.x + z.w < cx || z.y > cy + vh || z.y + z.h < cy) continue;
+        ctx.save(); ctx.beginPath(); ctx.rect(z.x, z.y, z.w, z.h); ctx.clip();
+        const col = FOG_COL[id];
+        const x0 = Math.max(z.x, Math.floor((cx - 400) / step) * step), x1 = Math.min(z.x + z.w, cx + vw + 400);
+        const y0 = Math.max(z.y, Math.floor((cy - 400) / step) * step), y1 = Math.min(z.y + z.h, cy + vh + 400);
+        for (let gx = x0; gx < x1; gx += step) for (let gy = y0; gy < y1; gy += step) {
+          const ph = gx * 0.013 + gy * 0.017;
+          const x = gx + step / 2 + Math.sin(t * 0.12 + ph) * 140, y = gy + step / 2 + Math.cos(t * 0.09 + ph * 1.3) * 90;
+          const r = 340 + Math.sin(t * 0.2 + ph) * 50, a = 0.2 + 0.07 * Math.sin(t * 0.3 + ph * 2);
+          const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+          g.addColorStop(0, `rgba(${col},${a})`); g.addColorStop(1, `rgba(${col},0)`);
+          ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+        }
+        ctx.restore();
+      }
+    }
+    const VIS_NPC = 0.75, VIS_MOB = 0.75, VIS_BOSS = 0.85;
+    function visScaled(x, y, k, fn) { return () => { ctx.save(); ctx.translate(x, y); ctx.scale(k, k); ctx.translate(-x, -y); fn(); ctx.restore(); }; }
     function renderScene() {
       if (!ctx) return;
       try {
@@ -7072,7 +7138,7 @@ function drawPortal(g,t,o){
         drawLighting();
         drawRTX();
         drawPortalLabels();
-        { const fa = Math.max(Math.min(0.6, game.zoneFade || 0), game.fadeA || 0); if (fa > 0) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = fa; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height); ctx.restore(); } }
+        { const fa = 0; if (fa > 0) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = fa; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height); ctx.restore(); } }
         drawHudOverlay();
         drawBossBar();
         drawMinimap();
@@ -7215,8 +7281,8 @@ function drawPortal(g,t,o){
       if (e.code === 'KeyT') { setRTX(!RTX.on); return; }
       if (e.code === 'BracketRight') { SFX.volStep(0.1); return; }
       if (e.code === 'BracketLeft') { SFX.volStep(-0.1); return; }
-      if (e.code === 'Equal' || e.code === 'NumpadAdd') { setZoom(zoom + 0.1); return; }
-      if (e.code === 'Minus' || e.code === 'NumpadSubtract') { setZoom(zoom - 0.1); return; }
+      if (e.code === 'Equal' || e.code === 'NumpadAdd') { setZoom(userZoom + 0.1); return; }
+      if (e.code === 'Minus' || e.code === 'NumpadSubtract') { setZoom(userZoom - 0.1); return; }
       if (e.code === 'KeyN') { DN.time = (DN.time + 0.125) % 1; updateDayNight(0); showToast('Tua thời gian: ' + String(Math.floor(DN.hour)).padStart(2, '0') + ':00', 1400); return; }
       if (e.code === 'KeyG' && (!ui.panel || ui.panel === 'map')) { if (ui.panel) closePanel(); else { ui.mapSel = null; openPanel('map'); } return; }
       if (ui.panel) return;
