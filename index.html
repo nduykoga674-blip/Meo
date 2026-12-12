@@ -418,7 +418,7 @@
           rg.addColorStop(0, 'rgba(182, 244, 122, 0.25)');
           rg.addColorStop(1, 'rgba(182, 244, 122, 0)');
         } else {
-          rg.addColorStop(0, 'rgba(72, 145, 52, 0.20)');
+          rg.addColorStop(0, 'rgba(160, 230, 110, 0.20)');
           rg.addColorStop(1, 'rgba(72, 145, 52, 0)');
         }
         g.save();
@@ -436,7 +436,7 @@
         const y = rng() * BG_H;
         const h = 4 + rng() * 6;
         const tilt = (rng() - 0.5) * 5;
-        g.strokeStyle = rng() < 0.5 ? 'rgba(42, 108, 32, 0.26)' : 'rgba(205, 250, 145, 0.28)';
+        g.strokeStyle = rng() < 0.5 ? 'rgba(150, 225, 100, 0.26)' : 'rgba(205, 250, 145, 0.28)';
         g.lineWidth = 1.2;
         g.beginPath();
         g.moveTo(x, y);
@@ -447,7 +447,7 @@
       for (let i = 0; i < 160; i++) {
         const x = rng() * BG_W;
         const y = rng() * BG_H;
-        g.fillStyle = 'rgba(46, 125, 42, 0.24)';
+        g.fillStyle = 'rgba(190, 245, 130, 0.22)';
         for (let k = 0; k < 3; k++) {
           const a = (k * PI2) / 3 + rng();
           g.beginPath();
@@ -4566,7 +4566,7 @@ function drawPortal(g,t,o){
       const VZ = ZONE_BY_ID.volcano, VB = VZ.boss, SB = ZONE_BY_ID.sanctum.boss, CZ = ZONE_BY_ID.cave;
       const cmx = CZ.x + CZ.w - 90, cmy = CZ.y + CZ.h * 0.5;
 
-      const zoneBlends = ZONES.filter((z) => z.tint).map((z) => ({ x: z.x + z.w / 2, y: z.y + z.h / 2, rx: z.w * 0.6, ry: z.h * 0.6, col: z.tint }));
+      const zoneBlends = ZONES.filter((z) => z.tint).map((z) => ({ x: z.x + z.w / 2, y: z.y + z.h / 2, rx: z.w * 0.6, ry: z.h * 0.6, col: z.tint.replace(/,([\d.]+)\)$/, (m, a) => ',' + (a * 0.5).toFixed(2) + ')') }));
       for (const zb of zoneBlends) {
         g.save();
         g.translate(zb.x, zb.y);
@@ -4584,7 +4584,7 @@ function drawPortal(g,t,o){
         gd.addColorStop(0, 'rgba(34,14,16,0)'); gd.addColorStop(1, 'rgba(34,14,16,1)');
         g.fillStyle = gd; g.fillRect(DZ.x - 240, 0, 460, WORLD_H);
         g.fillStyle = '#220e10'; g.fillRect(DZ.x + 220, 0, DZ.w - 220, WORLD_H);
-        for (let i = 0; i < 520; i++) { const px = DZ.x - 100 + rng() * (DZ.w + 100), py = rng() * WORLD_H, pr = 30 + rng() * 90; g.fillStyle = rng() < 0.5 ? 'rgba(60,22,24,0.45)' : 'rgba(12,4,6,0.4)'; g.beginPath(); g.ellipse(px, py, pr, pr * 0.5, rng() * 3, 0, PI2); g.fill(); }
+        for (let i = 0; i < 520; i++) { const px = DZ.x - 100 + rng() * (DZ.w + 100), py = rng() * WORLD_H, pr = 30 + rng() * 90; g.fillStyle = rng() < 0.5 ? 'rgba(60,22,24,0.45)' : 'rgba(120,56,60,0.18)'; g.beginPath(); g.ellipse(px, py, pr, pr * 0.5, rng() * 3, 0, PI2); g.fill(); }
         g.lineCap = 'round'; g.lineJoin = 'round';
         for (let i = 0; i < 150; i++) {
           let px = DZ.x + 60 + rng() * (DZ.w - 120), py = 80 + rng() * (WORLD_H - 160); const pts = [[px, py]];
@@ -4678,7 +4678,7 @@ function drawPortal(g,t,o){
         const z = zoneAt(x, y);
         if (z.id === 'village' && y > 670 && y < 920 && x > 160 && x < 800) continue;
         if (z.id === 'cave' || z.id === 'rocky' || z.id === 'volcano' || z.id === 'deadland' || z.id === 'desert' || z.id === 'ruins' || z.dungeon) {
-          g.fillStyle = z.id === 'volcano' ? 'rgba(251, 146, 60, 0.25)' : z.id === 'deadland' ? 'rgba(239,68,68,0.28)' : 'rgba(30,30,40,0.32)';
+          g.fillStyle = z.id === 'volcano' ? 'rgba(251, 146, 60, 0.25)' : z.id === 'deadland' ? 'rgba(239,68,68,0.28)' : 'rgba(200,200,210,0.18)';
           g.beginPath(); g.ellipse(x, y, 6 + rng() * 8, 3 + rng() * 4, 0, 0, PI2); g.fill();
         } else if (rng() < 0.72 && z.id !== 'village') {
           g.fillStyle = rng() < 0.5 ? '#ffffff' : '#fde047';
@@ -4756,7 +4756,7 @@ function drawPortal(g,t,o){
         gr.addColorStop(0, 'rgba(6,10,26,0)'); gr.addColorStop(1, 'rgba(6,10,26,1)');
         g.fillStyle = gr; g.fillRect(RZ.x - 220, 0, 360, WORLD_H);
         g.fillStyle = '#060a1a'; g.fillRect(RZ.x + 140, 0, RZ.w - 140, WORLD_H);
-        for (let i = 0; i < 260; i++) { const px = RZ.x + rng() * RZ.w, py = rng() * WORLD_H, pr = 30 + rng() * 90; g.fillStyle = rng() < 0.5 ? 'rgba(18,30,70,0.45)' : 'rgba(2,4,12,0.5)'; g.beginPath(); g.ellipse(px, py, pr, pr * 0.6, rng() * 3, 0, PI2); g.fill(); }
+        for (let i = 0; i < 260; i++) { const px = RZ.x + rng() * RZ.w, py = rng() * WORLD_H, pr = 30 + rng() * 90; g.fillStyle = rng() < 0.5 ? 'rgba(18,30,70,0.45)' : 'rgba(70,100,180,0.18)'; g.beginPath(); g.ellipse(px, py, pr, pr * 0.6, rng() * 3, 0, PI2); g.fill(); }
         g.lineCap = 'round'; g.lineJoin = 'round';
         for (let i = 0; i < 90; i++) {
           let px = RZ.x + 80 + rng() * (RZ.w - 160), py = 120 + rng() * (WORLD_H - 240); const pts = [[px, py]];
@@ -4819,14 +4819,14 @@ function drawPortal(g,t,o){
           for (let i = 0; i < 16; i++) { // cột đá gãy đổ bóng
             const px = z.x + 120 + dr() * (z.w - 240), py = z.y + 120 + dr() * (z.h - 240);
             if (Math.hypot(px - z.boss.x, py - z.boss.y) < 320) continue;
-            g.fillStyle = 'rgba(30,27,24,0.35)'; g.beginPath(); g.ellipse(px + 14, py + 8, 38, 12, 0, 0, PI2); g.fill();
+            g.fillStyle = 'rgba(170,160,150,0.18)'; g.beginPath(); g.ellipse(px + 14, py + 8, 38, 12, 0, 0, PI2); g.fill();
             g.fillStyle = '#a8a29e'; g.strokeStyle = '#44403c'; g.lineWidth = 3; g.fillRect(px - 16, py - 56, 32, 62); g.strokeRect(px - 16, py - 56, 32, 62);
             g.fillStyle = '#d6d3d1'; g.fillRect(px - 20, py - 62, 40, 10); g.strokeRect(px - 20, py - 62, 40, 10);
           }
         }
         { // Vực thẳm: nền tím đen, vết nứt phát sáng
           const z = base('abyss', 'rgba(16,6,34,0.95)', 'rgba(8,3,20,0.97)');
-          for (let i = 0; i < 160; i++) { const px = z.x + dr() * z.w, py = z.y + dr() * z.h, pr = 30 + dr() * 90; g.fillStyle = dr() < 0.5 ? 'rgba(60,24,110,0.35)' : 'rgba(2,0,8,0.45)'; g.beginPath(); g.ellipse(px, py, pr, pr * 0.55, dr() * 3, 0, PI2); g.fill(); }
+          for (let i = 0; i < 160; i++) { const px = z.x + dr() * z.w, py = z.y + dr() * z.h, pr = 30 + dr() * 90; g.fillStyle = dr() < 0.5 ? 'rgba(60,24,110,0.35)' : 'rgba(120,80,190,0.18)'; g.beginPath(); g.ellipse(px, py, pr, pr * 0.55, dr() * 3, 0, PI2); g.fill(); }
           g.lineCap = 'round'; g.lineJoin = 'round';
           for (let i = 0; i < 70; i++) {
             let px = z.x + 60 + dr() * (z.w - 120), py = z.y + 80 + dr() * (z.h - 160); const pts = [[px, py]];
